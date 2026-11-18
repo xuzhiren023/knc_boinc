@@ -9,6 +9,7 @@ S8-09's selected build options are explicit in `config/s8-09.env`.
 
 | Patch | Class | Selector/default or purpose |
 | --- | --- | --- |
+| `zzzzzzzzzz-nbody-df-guard-stats.patch` | Instrumentation | DF_STATS=0 by default. Counts guarded vector comparisons and velocity replays and records the smallest outside relative distance. |
 | `zzzzzzzzz-nbody-generation-progress.patch` | Instrumentation | KNC_WRAPPER_FILES unset: no side files; atomic setup body counts |
 | `boinc/cygwin-win32.patch` | Correctness/portability | BOINC Cygwin/Win32 API compatibility |
 | `crlibm-config-path.patch` | Correctness/portability | Handwritten configuration include path |

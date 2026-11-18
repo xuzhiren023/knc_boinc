@@ -56,7 +56,15 @@ bash tests/packaging.sh
 # Or just build and validate:
 bash packaging/make_package.sh
 python packaging/check_package.py dist/milkyway_package
+
+# Scalar star setup with the same release tree and launch options:
+bash packaging/make_package.sh --exact
+python packaging/check_package.py dist/milkyway_package-exact
 ```
+
+Each package includes `release-profile.txt`. The wrapper reads the marker beside
+the card application and records `release_profile=release` or
+`release_profile=release-exact` in the slot's `knc_wrapper.log`.
 
 The builder sets the same scratch variables before compilation and prepends
 the supplied Cygwin bin directory. It performs no fetch itself. `scripts/fetch.sh`
