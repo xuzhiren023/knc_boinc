@@ -104,6 +104,15 @@ checkout; CLAIMED = recorded by the lead, receipts in gitignored `runs/` or `.wo
   their worktrees; or (c) Claude engineers for these tickets. GCC-KNC's engineers on this host will hit the same
   Cygwin failure. Worktrees `.work/S13-01..03` exist, empty; tickets S13-02, S13-03, S13-06, S13-07, S12-01, S11-05
   are ready to dispatch: `MODEL=gpt-6.1-sol EFFORT=high TIER=priority SLOT=n bash tools/codex_run.sh <ID>`.
+- 2026-11-18 3:15 PM ET SPEED WORK ON THE 40k BASELINE (card, `workunits/40k-steps`, 128 steps, 240 threads, all eight
+  likelihoods exact in every run): step phase 13.55 s (release) -> 10.73 s packet walk (S13-11, owner "New walk is
+  go": in release.env) -> 9.17 s + TREE_VARIANT=5 (S13-12, merged off, owner to decide); refreshed GCC-KNC prefix
+  gcc-knc-16.2.0-4 at -O3: force -19.4%, step phase -11.7%, setup -3.2% (S13-13, not shipped; S13-14 validates).
+  New release package (walk + S13-03 wrapper) sha256 95a4fa22...: core-small card smoke through the wrapper PASS
+  (2:58 PM ET); installer `dist/knc-boinc-installer-walk/` ready for the owner. Lead error found and fixed: merged
+  patches had not been applied to main's `third_party` (fetch.sh cannot apply overlapping patches forward); the
+  earlier "release binary unchanged" checks after S12-01/S13-02/S13-10/S13-11 were vacuous. Owner: MilkyWay before
+  PhiWeather's Fairborn run; no push.
 - 2026-11-18 10:30 FIRST TASK THROUGH THE INSTALLED PACKAGE (S13-05): `..._core_fitting_40k_bodies__data__1_
   1794499202_153768_2`, resumed by the owner 13:57Z, queued 5.5 min behind a GCC-KNC job, on the card 14:02:49Z to
   15:30:30Z (87.7 min: about 16 min star setup, about 71 min steps at 1.41%/min), ledger turn
