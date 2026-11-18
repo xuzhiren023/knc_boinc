@@ -135,16 +135,11 @@ The recovery fake SSH test runs the POSIX script with LF bytes under Cygwin
 dash and a fake proc tree; binary stdin avoids Windows text-mode CRLF which
 BusyBox sh cannot parse. Actual card BusyBox/network checks remain lead-only.
 
-## Engineer launcher affinity (install between sessions)
+## Engineer launcher affinity
 
-`tools/codex_run.sh.next` is the complete replacement launcher staged for the
-lead; **the active `tools/codex_run.sh` was not edited**. Between engineer
-sessions, install it as `tools/codex_run.sh` together with
-`tools/codex_affinity.py`. The wrapper sets its Windows affinity to `0x3ff`
-(logical CPUs 0-9) before launching Codex, and children inherit the mask.
-CPUs 10-11 stay available for DMA helpers launched outside that tree. It fails
-if Windows refuses the mask. The offline test verifies the inherited child mask.
-The separate engineer workload cap (make -j2, OMP_NUM_THREADS=4) still applies.
+`tools/codex_run.sh` starts every engineer through `tools/codex_affinity.py`: `SLOT=0|1|2` pins the session and its
+children to 14 logical CPUs (0-13, 14-27, 28-41) on the workstation; CPUs 42-47 stay free for the lead and the card
+transfer helpers. `TIER=priority` selects Codex's fast mode. Never edit `tools/codex_run.sh` while a session runs.
 
 ## DMA recovery (lead/owner only)
 

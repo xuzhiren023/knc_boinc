@@ -15,7 +15,7 @@ You implement one ticket from `work/tickets/`. The ticket is the only channel to
 - Toolchain (bash, Git for Windows): card compiler `C:/Users/xuzhi/Documents/gcc_knc/.work/_shared/gcc-knc-16.2.0/bin/k1om-mpss-linux-{gcc,g++}`,
   binutils `.../toolchain/cross/bin/k1om-mpss-linux-*`, Cygwin x86 g++ `.../toolchain/cygwin/bin/g++` (prepend
   `.../toolchain/cygwin/bin` to PATH). Card runtimes to ship: `.../gcc-knc-16.2.0/k1om-mpss-linux/lib64/`.
-  GCC-KNC docs: `gcc_knc/docs/USING.md`. No CMake, MinGW or MSVC on this laptop.
+  GCC-KNC docs: `gcc_knc/docs/USING.md`. No CMake, MinGW or MSVC on this machine.
 - Finish by appending `## Engineer report` to the ticket: what you did, how to rerun the tests, what is not proven,
   questions.
 - Speed work (owner 2026-11-16): a gain the compiler could make (vectorization, scheduling, vector math, prefetch,
@@ -29,6 +29,7 @@ You implement one ticket from `work/tickets/`. The ticket is the only channel to
   class and never mix them in one file. Correctness/portability: build fixes, result contract, wrapper file
   protocol. Performance: scheduling, parallelism, layout, vectorization, fast paths (all behind an off-by-default
   option). Instrumentation: timers, counters. Name the class in patches/README.md for each new patch.
-- Laptop load (owner 2026-11-17): card DMA uploads fail when the laptop is saturated. Keep your host work to at most
-  4 cores: `make -j2`, x86 test runs with `OMP_NUM_THREADS=4` (state it when you report timings), one heavy job at a
-  time. Full 117676 x86 runs only when a ticket asks for one.
+- Host load (workstation, 48 logical CPUs, since 2026-11-18; the laptop rule of 2026-11-17 was 4 cores): card DMA
+  uploads fail when the host is saturated, and other engineers run beside you. Your session is pinned to 14 logical
+  CPUs. Keep your host work inside them: `make -j8`, x86 test runs with `OMP_NUM_THREADS=8` (state it when you
+  report timings), one heavy job at a time. Full 117676 x86 runs only when a ticket asks for one.
