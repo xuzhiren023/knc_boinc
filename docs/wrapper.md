@@ -37,13 +37,14 @@ Unknown keys and invalid values postpone the task and raise a BOINC notice namin
 | `connect_timeout` | 10 seconds; SSH connect limit, 1â€“600 |
 | `retry_limit` | 3 retries after the first attempt, 0â€“100 |
 | `app_restart_limit` | 3 card app restarts per task, range 0–100. Set to 0 to report the first app failure. |
+| `host_checkpoint_interval` | 60 seconds between checks for a published card checkpoint, range 1–86400 |
 | `checkpoint_timeout` | 60 seconds to acknowledge a checkpoint request |
 | `bodies` | 64; legacy zero-argument sample's final argument |
 
 SSH uses batch mode, one connection attempt and strict host-key checking.
 Provision the key and known_hosts for the account running BOINC beforehand.
 No password dialog is supported. Commands have a local deadline of
-`connect_timeout + 5` seconds; copies have `connect_timeout + 30` seconds.
+`connect_timeout + 5` seconds; copies have `connect_timeout + 30` seconds plus one second per MiB for a host checkpoint transfer.
 Every transport operation has bounded retries. The default poll interval does
 not delay the local BOINC control loop (50 ms between checks), but a transport
 operation already in progress must complete or time out first.
@@ -123,13 +124,13 @@ Failures returning outputs retain the lease for a later transfer retry.
 | --- | --- |
 | Suspend | `kill -STOP` on the card app PID (all its OpenMP threads) |
 | Resume | `kill -CONT` on that PID |
-| Quit / lost heartbeat | Request a fresh checkpoint; resume a stopped app to let it write; freeze the acknowledged checkpoint, copy to slot `knc_checkpoint` via temporary file and rename, notify BOINC, kill app, remove task dir and return without `boinc_finish` |
+| Quit / lost heartbeat | During setup, kill the app and release its lease. During simulation, request a fresh checkpoint, resume a stopped app if admitted, then save the acknowledged checkpoint, clean the lease and return without `boinc_finish` |
 | Restart after quit | Upload slot checkpoint to the task-selected checkpoint path (default remote `checkpoint`); preserve the task's restore/ignore options |
 | Abort | `kill -KILL`, remove task directory, finish with abort status 202 |
 | Unreachable card | Retry finitely, then `boinc_temporary_exit(60, diagnostic)`; preserve lease and any remote work |
 
 If computation completes while quit is being handled, completion wins and
-outputs are retrieved. A checkpoint timeout retains the lease and requests a
+outputs are retrieved. A simulation checkpoint request that times out retains the lease and requests a
 temporary exit rather than claiming a checkpoint was saved. On a nonzero app exit, or a PID that
 disappears without an exit file beyond the supervisor grace period, the wrapper resets the private task directory and starts
 again. It uses the saved host checkpoint or the original task inputs. The slot's
@@ -237,6 +238,26 @@ the actual scheduler and writer, with four host threads. It reports writer wall
 cost and bytes for ten seconds each at interval 1 and 120; it does not generate
 or evolve 110,000 bodies, flush disk caches, or predict card filesystem latency.
 
+During an active run, `host_checkpoint_interval` controls how often the wrapper
+checks the task-selected checkpoint path. The default is 60 seconds. A 21 MB
+checkpoint takes about seven seconds at the measured 3.3 MiB/s upload rate.
+The app publishes each complete checkpoint by rename. The wrapper pins that
+inode with a hard link in the task directory and downloads it while simulation
+continues. An unchanged inode skips the transfer. After verifying the byte count,
+the wrapper renames the temporary slot file to `knc_checkpoint` and calls
+`boinc_checkpoint_completed()`. On restart, a failed transfer leaves the
+previous slot checkpoint available.
+
+The periodic copy is best effort. Each probe and the download get one attempt
+(no `retry_limit` retries). The download deadline is the size-scaled
+`connect_timeout + 30 + MiB` seconds, capped at
+`max(host_checkpoint_interval, connect_timeout + 30)`. A BOINC quit, lost
+heartbeat or suspend arriving during the copy abandons it, and the loop handles
+the request at once. A failure is logged and skipped. The partial temporary file
+is removed and the previous slot checkpoint stays. After three consecutive
+failures, the wrapper stops periodic copies for the rest of that invocation.
+Quit, admission and restart transfers keep the full retry behaviour.
+
 `card_booking=1` is the default. `booking_ledger` defaults to
 `C:/Users/xuzhi/Documents/card-coordination/jobs.jsonl` and must already exist.
 The wrapper appends `tools/card_turn.py`-shaped knc-boinc queued/finish rows and
@@ -308,10 +329,10 @@ the project record carries the outstanding turn ID for a later start.
   escape it.
 - The installer probes the ledger as the installer user. The BOINC service
   account needs its own append permission.
-- A quit during body generation can arrive before the supervisor publishes
-  the PID or before the app services checkpoint requests. If the PID appears
-  but checkpointing times out, the generation process can continue on the card
-  under its retained lease.
+- Until the first host checkpoint arrives, losing the card can require repeating
+  all of star generation. A quit before the first simulation progress report
+  cleans the card process and lease. The next launch can use the original
+  inputs or any checkpoint already in the slot.
 
 The lead-only smoke command is:
 

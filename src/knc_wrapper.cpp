@@ -79,7 +79,7 @@ struct Config {
     fs::path ledger=posix("C:/Users/xuzhi/Documents/card-coordination/jobs.jsonl");
     fs::path latch=posix("C:/Users/xuzhi/Documents/gcc_knc/.work/_state/card-dma-active.lock");
     bool booking=true;
-    double checkpoint_interval=120,booking_suspend_timeout=300,ledger_fault_timeout=600;
+    double host_checkpoint_interval=60,checkpoint_interval=120,booking_suspend_timeout=300,ledger_fault_timeout=600;
     int threads=240,retries=3,app_restarts=3,connect=10,bodies=64;
     double poll=10,checkpoint_timeout=60,snapshot_interval=5;
     Config(const fs::path& file, const fs::path& exe) {
@@ -115,6 +115,7 @@ struct Config {
             else if (k=="poll_interval") poll=number(.05,3600);
             else if (k=="checkpoint_timeout") checkpoint_timeout=number(1,DBL_MAX);
             else if (k=="snapshot_interval") snapshot_interval=number(.05,3600);
+            else if (k=="host_checkpoint_interval") host_checkpoint_interval=number(1,86400);
             else if (k=="checkpoint_interval") checkpoint_interval=number(1,86400,true);
             else if (k=="card_booking") {if(v!="0" && v!="1") throw std::runtime_error("card_booking needs 0 or 1");booking=v=="1";}
             else if (k=="booking_ledger") ledger=posix(v);
@@ -141,6 +142,9 @@ struct Config {
 };
 #include "knc_turn.h"
 static std::function<void()> graphics_tick, graphics_wait;
+// Set only during a best-effort periodic copy: a true return abandons the child.
+static std::function<bool()> copy_cancel;
+static bool copy_cancelled=false;
 struct AbortRequest {};
 static bool cleaning_abort=false;
 static bool abort_requested() {
@@ -168,6 +172,10 @@ static int command(const std::vector<std::string>& args, double timeout, std::st
             std::chrono::duration<double>(Clock::now()-start).count()>(cleaning_abort?std::min(timeout,8.):timeout)) {
             kill(-child,SIGKILL); kill(child,SIGKILL); waitpid(child,&status,0); break;
         }
+        if (copy_cancel && copy_cancel()) {
+            copy_cancelled=true;
+            kill(-child,SIGKILL); kill(child,SIGKILL); waitpid(child,&status,0); break;
+        }
         if (graphics_tick) graphics_tick();
         boinc_sleep(.05);
     }
@@ -177,6 +185,8 @@ static int command(const std::vector<std::string>& args, double timeout, std::st
 class Card {
     const Config& c;
     fs::path fake;
+    bool checkpoint_saved=false;
+    mutable bool best_effort=false; // periodic copy: one attempt per operation
     std::vector<std::string> options(bool copy) const {
         std::vector<std::string> a{posix(copy?c.scp:c.ssh).string()};
         // -O: legacy protocol; -T: OpenSSH 9.x rejects quoted remote names in legacy downloads ("filename does not match request").
@@ -187,16 +197,17 @@ class Card {
         return a;
     }
     template<class F> void retry(const std::string& operation, F action) const {
-        for (int n=0;n<=c.retries;++n) {
+        const int retries=best_effort?0:c.retries;
+        for (int n=0;n<=retries;++n) {
             if (!cleaning_abort && abort_requested()) throw AbortRequest{};
             if ((fake.empty() || !fs::exists(fake/".unreachable")) && action()) return;
-            if (!cleaning_abort && graphics_wait) graphics_wait();
-            log(operation+" failed (attempt "+std::to_string(n+1)+"/"+std::to_string(c.retries+1)+")");
+            if (!cleaning_abort && !best_effort && graphics_wait) graphics_wait();
+            log(operation+" failed (attempt "+std::to_string(n+1)+"/"+std::to_string(retries+1)+")");
             if (cleaning_abort) throw Unreachable(operation+" failed during abort");
             if (abort_requested()) throw AbortRequest{};
-            if (n<c.retries) boinc_sleep(std::min(c.poll,1.0));
+            if (n<retries) boinc_sleep(std::min(c.poll,1.0));
         }
-        throw Unreachable("card unreachable: "+operation+" exhausted retry_limit="+std::to_string(c.retries));
+        throw Unreachable("card unreachable: "+operation+" exhausted retry_limit="+std::to_string(retries));
     }
 public:
     std::string dir;
@@ -246,7 +257,7 @@ public:
             return status==0;
         }); return out;
     }
-    void copy(const fs::path& local,const std::string& remote,bool upload) const {
+    void copy(const fs::path& local,const std::string& remote,bool upload,std::uintmax_t bytes=0) const {
         retry(upload?"upload":"download",[&]{
             if (!fake.empty()) {
                 std::error_code ec; fs::copy_file(upload?local:fs::path(remote),upload?fs::path(remote):local,fs::copy_options::overwrite_existing,ec);
@@ -255,8 +266,60 @@ public:
             auto a=options(true); a.push_back("--");
             std::string r=c.user+"@"+c.host+":"+quote(remote);
             a.push_back(upload?native(local):r); a.push_back(upload?r:native(local));
-            std::string out; return command(a,c.connect+30,out)==0;
+            // Allow one extra second per MiB of checkpoint data, plus startup.
+            // The measured card upload rate was 3.3 MiB/s.
+            double timeout=c.connect+30+bytes/(1024.*1024.);
+            // A periodic copy holds the poll loop for at most about one interval.
+            if (best_effort) timeout=std::min(timeout,std::max(c.host_checkpoint_interval,c.connect+30.));
+            std::string out; return command(a,timeout,out)==0;
         });
+    }
+    bool save_checkpoint(const std::string& path) {
+        // The writer closes its temporary file and renames it over path. A hard
+        // link in the private task directory pins that version across scp retries.
+        const std::string source=quote(path), pin="files/host-checkpoint";
+        if (checkpoint_saved && fs::exists("knc_checkpoint") &&
+            trim(at("if test "+source+" -ef "+pin+"; then echo same; fi"))=="same") return true;
+        auto size=trim(at("if test -f "+source+"; then "
+            "if ! test "+source+" -ef "+pin+"; then "
+                "ln -f -- "+source+" "+pin+" || { test ! -e "+source+"; exit $?; }; "
+            "fi; stat -c %s "+pin+"; fi"));
+        if (size.empty()) return false; // No published file, or the app removed it on completion.
+        checkpoint_saved=false; // the pin now names a version not yet in the slot
+        std::uintmax_t bytes=0;
+        std::istringstream input(size);
+        if (size.find_first_not_of("0123456789")!=size.npos || !(input>>bytes) || !bytes)
+            throw Unreachable("invalid card checkpoint size: "+size);
+
+        auto start=Clock::now();
+        struct Partial {~Partial(){std::error_code ec; fs::remove("knc_checkpoint.tmp",ec);}} partial;
+        copy("knc_checkpoint.tmp",dir+"/"+pin,false,bytes);
+        std::error_code ec;
+        if (fs::file_size("knc_checkpoint.tmp",ec)!=bytes || ec)
+            throw Unreachable("incomplete checkpoint download; remote lease retained");
+        fs::rename("knc_checkpoint.tmp","knc_checkpoint",ec);
+        if (ec) throw Unreachable("cannot publish slot checkpoint: "+ec.message());
+        boinc_checkpoint_completed();
+        checkpoint_saved=true;
+        log("checkpoint saved: "+size+" bytes in "+
+            std::to_string(std::chrono::duration<double>(Clock::now()-start).count())+" seconds");
+        return true;
+    }
+    enum class Periodic {saved,none,abandoned,failed};
+    // Optional copy while the app runs: one attempt per operation, capped deadline,
+    // abandoned when cancel() turns true. The previous slot checkpoint stays.
+    Periodic periodic_checkpoint(const std::string& path,std::function<bool()> cancel) {
+        struct Mode {
+            const Card& card;
+            ~Mode(){card.best_effort=false; copy_cancel=nullptr;}
+        } mode{*this};
+        best_effort=true; copy_cancel=std::move(cancel); copy_cancelled=false;
+        try {return save_checkpoint(path)?Periodic::saved:Periodic::none;}
+        catch (const std::exception& e) {
+            if (copy_cancelled) {log("periodic checkpoint copy abandoned for a client request");return Periodic::abandoned;}
+            log(std::string("periodic checkpoint copy failed: ")+e.what()+"; previous slot checkpoint kept");
+            return Periodic::failed;
+        }
     }
     bool snapshot(const fs::path& local) const {
         if (!fake.empty()) {
@@ -646,11 +709,7 @@ int main(int argc,char** argv) {
             // Admission can be interrupted with an app already stopped. Its
             // periodic checkpoint is atomically published by the card app.
             if (lease->owned && lease->record.phase!="close") {
-                if (card.directory_exists() && !card.at("if test -f "+quote(task.checkpoint)+"; then echo yes; fi").empty()) {
-                    card.copy("knc_checkpoint.tmp",task.checkpoint,false);
-                    fs::rename("knc_checkpoint.tmp","knc_checkpoint");
-                    boinc_checkpoint_completed();
-                }
+                if (card.directory_exists()) card.save_checkpoint(task.checkpoint);
                 lease->clean();
             }
             turn->retain=false;
@@ -750,7 +809,8 @@ int main(int argc,char** argv) {
             }
             task.stage(card);
             if (fs::exists("knc_checkpoint")) {
-                card.copy("knc_checkpoint",task.checkpoint,true); log("checkpoint uploaded for restart");
+                card.copy("knc_checkpoint",task.checkpoint,true,fs::file_size("knc_checkpoint"));
+                log("checkpoint uploaded for restart");
             }
             std::string run="#!/bin/sh\ncd "+quote(card.dir)+" || exit 125\n";
             run+="export OMP_NUM_THREADS="+std::to_string(c.threads)+" OMP_DYNAMIC=FALSE KNC_WRAPPER_FILES=1 LD_LIBRARY_PATH="+quote(card.dir)+"\n";
@@ -772,7 +832,9 @@ int main(int argc,char** argv) {
         }
         graphics.status=KNC_RUNNING; graphics.publish();
         bool suspended=false; auto suspend_since=Clock::now();auto booking_check=Clock::now(); auto last=Clock::now()-std::chrono::hours(1);
-        auto missing_since=Clock::now();
+        auto last_host_check=Clock::now();
+        int periodic_failures=0; // consecutive; 3 disable periodic copies for this invocation
+        auto missing_since=Clock::time_point{};
         while (true) {
             graphics.heartbeat();
             BOINC_STATUS b; boinc_get_status(&b);
@@ -784,6 +846,14 @@ int main(int argc,char** argv) {
                 while (s.started && !s.pid && s.exit<0 && Clock::now()<pid_deadline) {
                     boinc_sleep(.1);
                     s=state(card);
+                }
+                if (s.exit<0 && s.live && !s.steps) {
+                    // No safe simulation step yet. Keep any previous slot checkpoint.
+                    lease->clean();
+                    turn->retain=false;
+                    lease->release("quit during setup");
+                    log("quit during setup; card process cleaned");
+                    throw QuitRequest{};
                 }
                 if (s.exit<0 && s.live) {
                     card.at("rm -f checkpoint.ready; touch checkpoint.request");
@@ -812,8 +882,8 @@ int main(int argc,char** argv) {
                     return 0;
                 }
                 if (s.live) card.signal("STOP"); // freeze the acknowledged checkpoint during transfer
-                card.copy("knc_checkpoint.tmp",task.checkpoint,false);
-                fs::rename("knc_checkpoint.tmp","knc_checkpoint"); boinc_checkpoint_completed(); log("checkpoint saved");
+                if (!card.save_checkpoint(task.checkpoint))
+                    throw Unreachable("acknowledged checkpoint missing; remote lease retained");
                 lease->clean();turn->retain=false;lease->release("quit");log("quit acknowledged"); graphics.status=KNC_FINISHED;graphics.publish(); return 0;
             }
             if (bool(b.suspended)!=suspended) {
@@ -846,8 +916,10 @@ int main(int argc,char** argv) {
                 boinc_fraction_done(s.total?(s.steps?.75+.25*s.progress:.75*s.generated/s.total):s.progress);
                 graphics.fetch(card,s,c.snapshot_interval);
                 if (s.exit==0) break;
-                if (s.live) missing_since=Clock::now();
-                // Allow the supervisor time to publish exit after reaping the PID.
+                // A long checkpoint download can span the entire supervisor
+                // grace period. Count only from the first observed absence.
+                if (s.live) missing_since={};
+                else if (missing_since==Clock::time_point{}) missing_since=Clock::now();
                 bool disappeared=!s.live && Clock::now()-missing_since>std::chrono::seconds(c.connect+5);
                 if (!suspended && (s.exit>0 || disappeared)) {
                     std::string reason=s.exit>0?"card app exit "+std::to_string(s.exit):
@@ -864,8 +936,19 @@ int main(int argc,char** argv) {
                     reset_attempt();
                     launch();
                     suspended=false;
-                    missing_since=Clock::now();
+                    missing_since={};
                 }
+            }
+            if (!suspended && periodic_failures<3 &&
+                std::chrono::duration<double>(Clock::now()-last_host_check).count()>=c.host_checkpoint_interval) {
+                auto result=card.periodic_checkpoint(task.checkpoint,[]{
+                    BOINC_STATUS now; boinc_get_status(&now);
+                    return now.quit_request || now.no_heartbeat || now.suspended;
+                });
+                last_host_check=Clock::now();
+                if (result==Card::Periodic::saved) periodic_failures=0;
+                else if (result==Card::Periodic::failed && ++periodic_failures==3)
+                    log("periodic host checkpoints disabled after 3 consecutive failures");
             }
             boinc_sleep(.05);
         }

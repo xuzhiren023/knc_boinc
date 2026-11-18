@@ -92,6 +92,55 @@ static void wrapper_scenario(const char* scenario, SHARED_MEM* shm, APP_CLIENT_S
         wait([&]{return static_cast<volatile knc_graphics*>(address)->status==status;},"wrong live admission notice");
         detach_shmem(mapping,address);
     };
+    if (mode=="setup-quit") {
+        wait([&]{return !lease().empty() && !contents(lease()+"/generation").empty();},"generation did not start");
+        int pid=std::stoi(contents(lease()+"/pid"));
+        auto start=std::chrono::steady_clock::now();
+        require(shm->process_control_request.send_msg("<quit/>"),"quit during generation");
+        exited(0,false);
+        auto elapsed=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
+        require(elapsed<10,"setup quit exceeded checkpoint_timeout");
+        require(kill(pid,0)!=0 && errno==ESRCH,"setup process survived quit");
+        cleaned();
+        require(!exists("knc_checkpoint") && !exists("boinc_temporary_exit"),"unexpected setup quit state");
+        printf("PASS wrapper setup-quit in %.2f seconds, process reaped\n",elapsed);return;
+    }
+    if (mode=="slow-copy") {
+        wait([&]{return exists("knc_checkpoint");},"slow checkpoint copy did not reach slot");
+        std::ifstream saved("knc_checkpoint",std::ios::binary);
+        saved.seekg(-1,std::ios::end);
+        require(exists("replacement-published") && saved.tellg()==21*1024*1024-1 &&
+            saved.get()=='A',"inconsistent slow checkpoint copy");
+        saved.close();
+        std::ofstream("copy-verified").close();
+        completed();
+        puts("PASS wrapper slow-copy: 34-second download survived concurrent replacement");return;
+    }
+    if (mode=="periodic-fail") {
+        completed();
+        auto log=contents("knc_wrapper.log"), tries=contents("copy-failures");
+        size_t failures=0;
+        for (size_t at=log.find("periodic checkpoint copy failed");at!=log.npos;at=log.find("periodic checkpoint copy failed",at+1)) ++failures;
+        require(!exists("boinc_temporary_exit") && !exists("knc_checkpoint.tmp"),"failed periodic copy left a temporary exit or partial file");
+        require(failures==3 && std::count(tries.begin(),tries.end(),'\n')==3 && trace("periodic host checkpoints disabled"),
+            "periodic copy did not stop after 3 single-attempt failures");
+        puts("PASS wrapper periodic-fail: 3 failed periodic copies skipped, task completed");return;
+    }
+    if (mode=="periodic-suspend") {
+        wait([&]{return exists("copy-started");},"periodic copy did not start");
+        auto start=std::chrono::steady_clock::now();
+        require(shm->process_control_request.send_msg("<suspend/>"),"suspend during periodic copy");
+        wait([&]{return trace("signal STOP");},"suspend during periodic copy not applied");
+        auto elapsed=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
+        require(elapsed<0.1+5,"suspend during periodic copy was not applied within poll_interval + 5 s");
+        require(trace("periodic checkpoint copy abandoned") && !exists("knc_checkpoint.tmp") && !exists("knc_checkpoint"),
+            "abandoned periodic copy left slot state");
+        require(shm->process_control_request.send_msg("<resume/>"),"resume after periodic copy");
+        wait([&]{return trace("signal CONT");},"card did not resume");
+        std::ofstream("resumed").close();
+        completed();
+        printf("PASS wrapper periodic-suspend: STOP %.2f seconds after suspend, copy abandoned\n",elapsed);return;
+    }
     if (mode=="latch-present") {
         wait([&]{return trace(".dma-stop");},"missing latch wait notice");
         for(int i=0;i<70;++i){heartbeat();Sleep(100);}
@@ -307,13 +356,21 @@ static void wrapper_scenario(const char* scenario, SHARED_MEM* shm, APP_CLIENT_S
         guard.pid=0;
         printf("PASS wrapper %s\n",scenario);return;
     }
-    if (mode=="directory-lost" || mode=="app-killed" || mode=="restart-limit" || mode=="abort-offline" ||
+    if (mode=="periodic-lost" || mode=="directory-lost" || mode=="app-killed" || mode=="restart-limit" || mode=="abort-offline" ||
         mode=="backoff-orphan" || mode=="abort-same" || mode=="midrun-latch" || mode=="suspended-restart" ||
         mode=="quit-dead" || mode=="quit-no-pid") {
         auto running=[&] {
             wait([&]{auto dir=lease();return !dir.empty() && !contents(dir+"/progress").empty();},
                 "card simulation did not start");
         };
+        if (mode=="periodic-lost") {
+            wait([&]{
+                char msg[MSG_CHANNEL_SIZE];
+                if (!shm->app_status.get_msg(msg)) return false;
+                auto stamp=strstr(msg,"<checkpoint_cpu_time>");
+                return stamp && atof(stamp+21)>0 && exists("knc_checkpoint");
+            },"no periodic host checkpoint reported to BOINC");
+        }
         running();
         auto dir=lease();
         auto pid=std::stoi(contents(dir+"/pid"));
@@ -387,14 +444,16 @@ static void wrapper_scenario(const char* scenario, SHARED_MEM* shm, APP_CLIENT_S
             if (mode=="abort-same") { exited(202,true);cleaned(); } else completed();
             require(kill(pid,0)!=0 && trace(mode=="abort-same"?"same-slot abort cleanup":"orphan cleaned"),"next wrapper did not clean orphan");
             paused.pid=0;
-        } else if (mode=="directory-lost" || mode=="app-killed") {
-            require(shm->process_control_request.send_msg("<quit/>"),"send quit for host checkpoint");
-            exited(0,false);
-            require(!contents("knc_checkpoint").empty(),"host checkpoint missing");
-            restart_wrapper();
-            running();
-            dir=lease();
-            pid=std::stoi(contents(dir+"/pid"));
+        } else if (mode=="periodic-lost" || mode=="directory-lost" || mode=="app-killed") {
+            if (mode!="periodic-lost") {
+                require(shm->process_control_request.send_msg("<quit/>"),"send quit for host checkpoint");
+                exited(0,false);
+                require(!contents("knc_checkpoint").empty(),"host checkpoint missing");
+                restart_wrapper();
+                running();
+                dir=lease();
+                pid=std::stoi(contents(dir+"/pid"));
+            }
             if (mode=="app-killed") {
                 // Reproduce loss of both the app and the supervisor's exit file.
                 auto parent=std::stoi(contents("/proc/"+std::to_string(pid)+"/ppid"));
