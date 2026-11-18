@@ -1,0 +1,8 @@
+<search_likelihood>-5879.981783865897341</search_likelihood>
+<search_likelihood_EMD>-150.357168058526725</search_likelihood_EMD>
+<search_likelihood_Mass>-5330.857802426712624</search_likelihood_Mass>
+<search_likelihood_Beta>-89.406670962521616</search_likelihood_Beta>
+<search_likelihood_BetaAvg>-127.319980310144317</search_likelihood_BetaAvg>
+<search_likelihood_VelAvg>-87.500000000000000</search_likelihood_VelAvg>
+<search_likelihood_Dist>-87.500000000000000</search_likelihood_Dist>
+<search_likelihood_Momentum>-7.040162107992475</search_likelihood_Momentum>

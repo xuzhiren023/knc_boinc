@@ -1,0 +1,53 @@
+--- a/nbody/src/nbody_checkpoint.c
++++ b/nbody/src/nbody_checkpoint.c
+@@ -21,6 +21,7 @@
+ #include "nbody_types.h"
+ #include "nbody_walk_pages.h"
+ #include "nbody_checkpoint.h"
++#include "nbody_phase_timers.h"
+ #include "milkyway_util.h"
+ #include "nbody_defaults.h"
+ 
+@@ -899,7 +900,9 @@
+ 
+     snprintf(path, sizeof(path), "nbody_checkpoint_tmp_%d", (int) getpid());
+ 
+-    return nbWriteCheckpointWithTmpFile(ctx, st, path);
++    int rc;
++    NB_PHASE(NB_CHECKPOINT, rc = nbWriteCheckpointWithTmpFile(ctx, st, path));
++    return rc;
+ }
+ 
+ int nbTimeToCheckpoint(const NBodyCtx* ctx, NBodyState* st)
+--- a/nbody/include/nbody_phase_timers.h
++++ b/nbody/include/nbody_phase_timers.h
+@@ -9,7 +9,7 @@
+                NB_SETUP, NB_STEPS, NB_WHOLE,
+                NB_TREE_NEW, NB_TREE_EXPAND, NB_TREE_PARTITION, NB_TREE_INSERT,
+                NB_TREE_COFM, NB_TREE_THREAD, NB_TREE_QUAD, NB_TREE_MALLOC,
+-               NB_TREE_BYTES, NB_PHASE_COUNT };
++               NB_TREE_BYTES, NB_CHECKPOINT, NB_PHASE_COUNT };
+ #if NBODY_PHASE_TIMERS
+ #include <omp.h>
+ extern double nbPhaseSeconds[NB_PHASE_COUNT];
+--- a/nbody/src/main.c
++++ b/nbody/src/main.c
+@@ -621,6 +621,8 @@
+     if (!nbPhaseCalls[NB_SETUP]) {
+         nbPhaseSeconds[NB_SETUP] = omp_get_wtime() - nbPhaseStart;
+         nbPhaseCalls[NB_SETUP] = 1;
++        fprintf(stderr, "INITIAL_GRAVITY tree=%.9f force=%.9f\n",
++                nbPhaseSeconds[NB_TREE], nbPhaseSeconds[NB_FORCE]);
+     }
+ }
+ static void nbPhaseReport(void)
+@@ -629,7 +631,8 @@
+         "nbMakeTree", "nbMapForceBody", "advancePosVel", "advanceVelocities",
+         "get_likelihood", "final_histogram_likelihood", "setup", "steps", "whole_run",
+         "tree_nbNewTree", "tree_expandBox", "tree_partition", "tree_insertion",
+-        "tree_hackCofM", "tree_threadTree", "tree_hackQuad", "tree_malloc", "tree_malloc_bytes"
++        "tree_hackCofM", "tree_threadTree", "tree_hackQuad", "tree_malloc", "tree_malloc_bytes",
++        "checkpoint_write"
+     };
+     int i;
+     nbPhaseSeconds[NB_WHOLE] = omp_get_wtime() - nbPhaseStart;
