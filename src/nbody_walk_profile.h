@@ -17,10 +17,20 @@
 #include <omp.h>
 typedef struct {
     uint64_t nodes, interactions, cells, bodies;
-    double walk, active;
+    double walk, active, external;
     int team;
 } NBWalkProfile;
 static __thread NBWalkProfile nbWalkThread;
+
+/* Time the Milky Way potential separately from LMCAcceleration. */
+static inline mwvector nbWalkExternalAcceleration(const Potential* pot, mwvector pos, real time)
+{
+    const double start = omp_get_wtime();
+    const mwvector acc = nbExtAcceleration(pot, pos, time);
+    nbWalkThread.external += omp_get_wtime() - start;
+    return acc;
+}
+
 #define NB_WALK_ENTER uint64_t nb_nodes=0, nb_hits=0, nb_cells=0; double nb_start=omp_get_wtime()
 #define NB_WALK_NODE (++nb_nodes)
 #define NB_WALK_HIT(q) (++nb_hits, nb_cells += isCell(q))
@@ -32,12 +42,13 @@ static void nbWalkProfilePrint(const NBodyState* st, const NBWalkProfile* rows)
     int i, team=rows[0].team;
     for(i=0;i<team;++i) {
         const NBWalkProfile* r=rows+i;
-        fprintf(stderr,"WALK_PROFILE step=%u thread=%d team=%d bodies=%llu nodes=%llu interactions=%llu cells=%llu walk=%.9f active=%.9f\n",
+        fprintf(stderr,"WALK_PROFILE step=%u thread=%d team=%d bodies=%llu nodes=%llu interactions=%llu cells=%llu walk=%.9f active=%.9f external=%.9f\n",
             st->step,i,team,(unsigned long long)r->bodies,(unsigned long long)r->nodes,
-            (unsigned long long)r->interactions,(unsigned long long)r->cells,r->walk,r->active);
+            (unsigned long long)r->interactions,(unsigned long long)r->cells,r->walk,r->active,r->external);
     }
 }
 #else
+#define nbWalkExternalAcceleration nbExtAcceleration
 #define NB_WALK_ENTER ((void)0)
 #define NB_WALK_NODE ((void)0)
 #define NB_WALK_HIT(q) ((void)0)
