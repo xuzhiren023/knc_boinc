@@ -34,6 +34,8 @@ S8-09's selected build options are explicit in `config/s8-09.env`.
 | `nbody-tree-variants.patch` | Performance | NBODY_TREE_VARIANT=0 (upstream); 1 CofM, 2 pool |
 | `nbody-tree3.patch` | Performance | NBODY_TREE_VARIANT=3 opts into balanced pool and parallel threading; default remains 0 |
 | `nbody-tree4.patch` | Performance | NBODY_TREE_VARIANT=4 opts into stable parallel per-level partition; default remains 0 |
+| `zzzzzzzz-nbody-tree5.patch` | Performance | TREE_VARIANT=5 opts into larger frontier jobs, alternating partition buffers and threading with final successors. |
+| `zzzzzzzzz-nbody-tree-proof.patch` | Instrumentation | TREE_IDENTITY reports the selected frontier limit. NBODY_TREE_DUMP in an identity build writes canonical node bytes for every map. |
 | `nbody-vector-gravity.patch` | Performance | NBODY_VECTOR_GRAVITY=0 |
 | `zzz-nbody-walk-layout.patch` | Performance | NBODY_WALK_LAYOUT=0 |
 | `zz-nbody-phase-timers.patch` | Instrumentation | NBODY_PHASE_TIMERS=0 |

@@ -8,9 +8,9 @@ from itertools import zip_longest
 CAP = Path('runs/s13-walk/release/40k-steps/initial')
 
 
-def tree():
-    meta = json.loads(CAP.with_suffix('.json').read_text())
-    data = CAP.with_suffix('.bin').read_bytes()
+def tree(capture=CAP):
+    meta = json.loads(capture.with_suffix('.json').read_text())
+    data = capture.with_suffix('.bin').read_bytes()
     blocks = {int(b['addr'], 0): b['offset'] for b in meta['blocks'] if b}
     layout = meta['layout']
     first = int(meta['bodies'], 0)

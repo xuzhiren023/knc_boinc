@@ -8,9 +8,9 @@ ROOT = Path(__file__).resolve().parents[1]
 CASES = {'40k-steps': (40000, 129), 'core-small': (4000, 33), 'real-steps': (20000, 129)}
 
 
-def check(root):
+def check(root, candidate_name='walk'):
     for case, (bodies, maps) in CASES.items():
-        base, candidate = (root / variant / case for variant in ('release', 'walk'))
+        base, candidate = (root / variant / case for variant in ('release', candidate_name))
         expected = likelihoods(base / 'stderr.txt')
         if case == '40k-steps' and expected != likelihoods(REFERENCE):
             raise ValueError(f'{case} release differs from the stock reference')
