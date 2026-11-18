@@ -8,7 +8,7 @@ results=runs/card/40k-steps
 mkdir -p runs/card
 mkdir "$results"
 verdict=0
-for variant in release profile; do
+for variant in ${VARIANTS:-release profile}; do
     python tools/card_run --benchmark --threads 240 --timeout 3600 \
         --receipt "$results/$variant.json" \
         --file "build/40k-steps/card-$variant/milkyway_nbody.mic" \
