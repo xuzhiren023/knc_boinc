@@ -10,6 +10,7 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <sys/stat.h>
+#include <sys/file.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -23,10 +24,15 @@
 #include <chrono>
 #include <stdexcept>
 #include <cmath>
+#include <cfloat>
+#include <climits>
 #include <algorithm>
 namespace fs = std::filesystem;
 using Clock = std::chrono::steady_clock;
 struct Unreachable: std::runtime_error { using std::runtime_error::runtime_error; };
+struct SetupFault: std::runtime_error { using std::runtime_error::runtime_error; };
+struct AdmissionWait: std::runtime_error { using std::runtime_error::runtime_error; };
+struct UnsafeCleanup: std::runtime_error { using std::runtime_error::runtime_error; };
 static std::string trim(std::string s) {
     auto b=s.find_first_not_of(" \t\r\n"), e=s.find_last_not_of(" \t\r\n");
     return b==s.npos ? "" : s.substr(b,e-b+1);
@@ -54,7 +60,13 @@ static std::string native(const fs::path& p) {
 }
 static std::string read(const fs::path& p) { std::ifstream f(p); return {std::istreambuf_iterator<char>(f),{}}; }
 static void write(const fs::path& p, const std::string& s) {
-    std::ofstream f(p); f<<s; if (!f) throw std::runtime_error("write failed: "+p.string());
+    std::ofstream f(p); f<<s; f.close();
+    if (!f) throw fs::filesystem_error("write failed",p,std::make_error_code(std::errc::io_error));
+}
+static void replace_file(const fs::path& path,const std::string& data) {
+    auto tmp=path; tmp+=".tmp";
+    write(tmp,data);
+    fs::rename(tmp,path);
 }
 static void log(const std::string& s) {
     std::cerr<<"knc_wrapper: "<<s<<std::endl;
@@ -67,58 +79,75 @@ struct Config {
     fs::path ledger=posix("C:/Users/xuzhi/Documents/card-coordination/jobs.jsonl");
     fs::path latch=posix("C:/Users/xuzhi/Documents/gcc_knc/.work/_state/card-dma-active.lock");
     bool booking=true;
-    double checkpoint_interval=120,booking_suspend_timeout=300;
-    int threads=240,retries=3,connect=10,bodies=64;
+    double checkpoint_interval=120,booking_suspend_timeout=300,ledger_fault_timeout=600;
+    int threads=240,retries=3,app_restarts=3,connect=10,bodies=64;
     double poll=10,checkpoint_timeout=60,snapshot_interval=5;
     Config(const fs::path& file, const fs::path& exe) {
         package=exe/"card";
         std::ifstream f(file); if (!f) throw std::runtime_error("cannot read knc_wrapper.cfg");
         std::string line;
+        unsigned line_number=0;
         while (std::getline(f,line)) {
+            ++line_number;
             line=trim(line); if (line.empty() || line[0]=='#') continue;
-            auto eq=line.find('='); if (eq==line.npos) throw std::runtime_error("config needs key=value");
+            auto eq=line.find('='); if (eq==line.npos) throw std::runtime_error("expected key=value on line "+std::to_string(line_number));
             auto k=trim(line.substr(0,eq)), v=trim(line.substr(eq+1));
+            if ((k=="booking_ledger" || k=="dma_stop_latch") && v.empty())
+                throw std::runtime_error("missing path for "+k);
+            auto number=[&](double minimum,double maximum,bool integer=false) {
+                try {
+                    size_t end=0;
+                    double n=std::stod(v,&end);
+                    if (end==v.size() && std::isfinite(n) && n>=minimum && n<=maximum &&
+                        (!integer || n==std::floor(n))) return n;
+                } catch (const std::logic_error&) {}
+                throw std::runtime_error("invalid value for "+k);
+            };
             if (k=="host") host=v; else if (k=="user") user=v; else if (k=="ssh_key") key=v;
             else if (k=="known_hosts") known_hosts=v;
             else if (k=="ssh_path") ssh=v; else if (k=="scp_path") scp=v;
             else if (k=="remote_base") base=v; else if (k=="app") app=v;
             else if (k=="package_dir") package=posix(v);
-            else if (k=="OMP_NUM_THREADS") threads=std::stoi(v);
-            else if (k=="retry_limit") retries=std::stoi(v);
-            else if (k=="connect_timeout") connect=std::stoi(v);
-            else if (k=="poll_interval") poll=std::stod(v);
-            else if (k=="checkpoint_timeout") checkpoint_timeout=std::stod(v);
-            else if (k=="snapshot_interval") snapshot_interval=std::stod(v);
-            else if (k=="checkpoint_interval") checkpoint_interval=std::stod(v);
+            else if (k=="OMP_NUM_THREADS") threads=number(1,INT_MAX,true);
+            else if (k=="retry_limit") retries=number(0,100,true);
+            else if (k=="app_restart_limit") app_restarts=number(0,100,true);
+            else if (k=="connect_timeout") connect=number(1,600,true);
+            else if (k=="poll_interval") poll=number(.05,3600);
+            else if (k=="checkpoint_timeout") checkpoint_timeout=number(1,DBL_MAX);
+            else if (k=="snapshot_interval") snapshot_interval=number(.05,3600);
+            else if (k=="checkpoint_interval") checkpoint_interval=number(1,86400,true);
             else if (k=="card_booking") {if(v!="0" && v!="1") throw std::runtime_error("card_booking needs 0 or 1");booking=v=="1";}
             else if (k=="booking_ledger") ledger=posix(v);
             else if (k=="dma_stop_latch") latch=posix(v);
-            else if (k=="booking_suspend_timeout") booking_suspend_timeout=std::stod(v);
-            else if (k=="bodies") bodies=std::stoi(v);
+            else if (k=="ledger_fault_timeout") ledger_fault_timeout=number(1,DBL_MAX);
+            else if (k=="booking_suspend_timeout") booking_suspend_timeout=number(1,10800);
+            else if (k=="bodies") bodies=number(1,INT_MAX,true);
             else throw std::runtime_error("unknown config key: "+k);
         }
+        if (!f.eof()) throw std::runtime_error("cannot read config");
         if (package.is_relative()) package=file.parent_path()/package;
         package=fs::absolute(package);
         if (ledger.is_relative()) ledger=file.parent_path()/ledger;
         if (latch.is_relative()) latch=file.parent_path()/latch;
-        if (!std::isfinite(checkpoint_interval) || checkpoint_interval<1 || checkpoint_interval>86400 || checkpoint_interval!=std::floor(checkpoint_interval) ||
-            !std::isfinite(booking_suspend_timeout) || booking_suspend_timeout<1 || booking_suspend_timeout>10800)
-            throw std::runtime_error("config value out of range");
-        if (threads<1 || retries<0 || retries>100 || connect<1 || connect>600 || bodies<1 ||
-            !std::isfinite(snapshot_interval) || snapshot_interval<.05 || snapshot_interval>3600 ||
-            !std::isfinite(poll) || poll<.05 || poll>3600 || !std::isfinite(checkpoint_timeout) || checkpoint_timeout<1)
-            throw std::runtime_error("config value out of range");
         if (app.empty() || app=="." || app==".." || app.find('/')!=app.npos ||
             app.find(char(92))!=app.npos || app.find(char(13))!=app.npos || app.find(char(10))!=app.npos)
             throw std::runtime_error("app must be a basename");
         if (base.size()<2 || base[0]!='/' || base.find_first_not_of("/abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-. ")!=base.npos)
             throw std::runtime_error("remote_base must be an absolute directory");
         for (const auto& part:fs::path(base)) if (part==".." || part==".") throw std::runtime_error("unsafe remote_base");
-        while (base.back()=='/') base.pop_back();
+        while (base.size()>1 && base.back()=='/') base.pop_back();
+        if (base=="/") throw std::runtime_error("unsafe remote_base");
     }
 };
 #include "knc_turn.h"
 static std::function<void()> graphics_tick, graphics_wait;
+struct AbortRequest {};
+static bool cleaning_abort=false;
+static bool abort_requested() {
+    BOINC_STATUS status;
+    boinc_get_status(&status);
+    return status.abort_request;
+}
 // No local shell interpolation. Every child is timed, including a hung scp.
 static int command(const std::vector<std::string>& args, double timeout, std::string& out) {
     std::string pattern=(fs::path(getenv("TMPDIR") ? getenv("TMPDIR") : ".")/"knc-command.XXXXXX").string();
@@ -130,19 +159,20 @@ static int command(const std::vector<std::string>& args, double timeout, std::st
     if (!child) {
         setpgid(0,0); dup2(fd,STDOUT_FILENO); close(fd);
         int nullfd=open("/dev/null",O_RDONLY); if (nullfd>=0) {dup2(nullfd,STDIN_FILENO); close(nullfd);}
-        execvp(av[0],av.data()); _exit(127);
+        execvp(av[0],av.data()); _exit(255); // No remote exit status if the client cannot start.
     }
     close(fd); setpgid(child,child);
     int status=0; auto start=Clock::now();
     while (waitpid(child,&status,WNOHANG)==0) {
-        if (std::chrono::duration<double>(Clock::now()-start).count()>timeout) {
+        if ((!cleaning_abort && abort_requested()) ||
+            std::chrono::duration<double>(Clock::now()-start).count()>(cleaning_abort?std::min(timeout,8.):timeout)) {
             kill(-child,SIGKILL); kill(child,SIGKILL); waitpid(child,&status,0); break;
         }
         if (graphics_tick) graphics_tick();
         boinc_sleep(.05);
     }
     out=read(temp.data()); unlink(temp.data());
-    return WIFEXITED(status) ? WEXITSTATUS(status) : 124;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 class Card {
     const Config& c;
@@ -158,9 +188,12 @@ class Card {
     }
     template<class F> void retry(const std::string& operation, F action) const {
         for (int n=0;n<=c.retries;++n) {
+            if (!cleaning_abort && abort_requested()) throw AbortRequest{};
             if ((fake.empty() || !fs::exists(fake/".unreachable")) && action()) return;
-            if (graphics_wait) graphics_wait();
+            if (!cleaning_abort && graphics_wait) graphics_wait();
             log(operation+" failed (attempt "+std::to_string(n+1)+"/"+std::to_string(c.retries+1)+")");
+            if (cleaning_abort) throw Unreachable(operation+" failed during abort");
+            if (abort_requested()) throw AbortRequest{};
             if (n<c.retries) boinc_sleep(std::min(c.poll,1.0));
         }
         throw Unreachable("card unreachable: "+operation+" exhausted retry_limit="+std::to_string(c.retries));
@@ -171,26 +204,46 @@ public:
         if (!fake.empty()) {fake=fs::absolute(fake); fs::create_directories(fake);}
         else {
             if (!c.known_hosts.empty() && !fs::is_regular_file(posix(c.known_hosts)))
-                throw std::runtime_error("known_hosts file missing: "+c.known_hosts);
+                throw SetupFault("known_hosts file missing: "+c.known_hosts);
             auto safe=[](const std::string& s){return !s.empty() && s[0]!='-' && s.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")==s.npos;};
-            if (!safe(c.host) || !safe(c.user) || c.key.empty()) throw std::runtime_error("host, user and ssh_key required");
+            if (!safe(c.host) || !safe(c.user) || c.key.empty()) throw SetupFault("host, user and ssh_key required");
         }
-        std::string prefix=fake.empty() ? c.base : fake.string();
+        const std::string prefix=base();
         dir=trim(read("knc_remote"));
         if (!dir.empty()) {
-            std::string suffix=dir.substr(std::min(dir.size(),prefix.size()));
-            if (dir.compare(0,prefix.size(),prefix) || suffix.rfind("/task-",0)!=0 || suffix.find('/',1)!=suffix.npos ||
-                suffix.find_first_not_of("/task-0123456789")!=suffix.npos) throw std::runtime_error("unsafe saved remote lease");
+            try {validate(dir);}
+            catch (const UnsafeCleanup&) {
+                throw SetupFault("remote_base "+prefix+" does not match knc_remote: "+dir);
+            }
         } else {
             dir=prefix+"/task-"+std::to_string(getpid())+"-"+std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
         }
     }
-    std::string exec(const std::string& script) const {
+    std::string base() const {return fake.empty()?c.base:fake.string();}
+    void validate(const std::string& path) const {
+        const auto prefix=base()+"/task-";
+        const auto sep=path.find('-',prefix.size());
+        if (path.rfind(prefix,0)!=0 || sep==path.npos || sep==prefix.size() || sep+1==path.size() ||
+            path.find_first_not_of("0123456789",prefix.size())!=sep ||
+            path.find_first_not_of("0123456789",sep+1)!=path.npos)
+            throw UnsafeCleanup("invalid remote directory in saved lease");
+    }
+    std::string exec(const std::string& script,bool cleanup=false) const {
         std::string out;
         retry("remote command",[&]{
             auto a=fake.empty()?options(false):std::vector<std::string>{"/bin/bash","-c"};
             if (fake.empty()) a.insert(a.end(),{"--",c.user+"@"+c.host});
-            a.push_back(script); return command(a,c.connect+5,out)==0;
+            a.push_back(script);
+            int status=command(a,c.connect+5,out);
+            if (cleanup && status<0) {
+                if (!cleaning_abort && abort_requested()) throw AbortRequest{};
+                throw Unreachable("cleanup command timed out or was interrupted; remote outcome unknown");
+            }
+            // OpenSSH reserves 255 for transport errors. Other positive
+            // statuses come from the remote shell, including syntax errors.
+            if (cleanup && status>0 && status!=255)
+                throw UnsafeCleanup("cleanup failed (exit "+std::to_string(status)+"): "+trim(out));
+            return status==0;
         }); return out;
     }
     void copy(const fs::path& local,const std::string& remote,bool upload) const {
@@ -215,18 +268,78 @@ public:
         a.push_back(c.user+"@"+c.host+":"+quote(dir+"/snapshot")); a.push_back(native(local));
         std::string out; return command(a,c.connect+5,out)==0;
     }
-    std::string at(const std::string& script) const {return exec("cd "+quote(dir)+" && "+script);}
+    std::string at(const std::string& script) const {return exec("cd "+quote(dir)+" && { "+script+"; }");}
     void signal(const char* sig) const {
         at("p=$(cat pid); case $p in ''|*[!0-9]*) exit 2;; esac; kill -"+std::string(sig)+" \"$p\"");
         log(std::string("signal ")+sig);
     }
-    void clean() const {exec("rm -rf -- "+quote(dir)); fs::remove("knc_remote"); log("remote cleaned");}
+    bool directory_exists() const {
+        return trim(exec("if test -d "+quote(dir)+"; then echo yes; fi"))=="yes";
+    }
+    void kill_and_clean(const std::string& path) const {
+        validate(path);
+        // A PID in an old lease may have been reused. Only signal a process
+        // whose physical working directory still belongs to this task.
+        // The supervisor publishes exit after closing the app's streams.
+        // Give it time to finish writing before removing its directory.
+        auto killed=exec("d="+quote(path)+R"SH(
+refuse() { echo "$1"; exit 1; }
+test ! -L "$d" || refuse 'symlink task directory'
+if test -d "$d" && { test -e "$d/pid" || test -L "$d/pid" || test -f "$d/exit"; }; then
+    cd "$d" || refuse 'cannot enter task directory'
+    if test -d started && ! test -f exit; then
+        test -f pid && test ! -L pid || refuse 'unusable pid file'
+        p=$(cat pid) || refuse 'unreadable pid'
+        case "$p" in ''|0|1|*[!0-9]*) refuse 'invalid pid';; esac
+        if kill -0 "$p" 2>/dev/null; then
+            cwd=$(readlink "/proc/$p/cwd") || refuse 'cannot read process cwd'
+            if test "$cwd" = "$(pwd -P)"; then
+                kill -KILL "$p" || refuse 'kill failed'
+                for n in 1 2 3 4 5; do test -f exit && break; sleep 1; done
+                echo killed
+            else
+                refuse 'process cwd does not match lease'
+            fi
+        fi
+    fi
+    cd / || refuse 'cannot leave task directory'
+else
+    # Linux appends " (deleted)" to an unlinked cwd. With a missing pid on
+    # quit, the supervisor and its child can still have the original cwd.
+    base=$(cd -P -- "${d%/*}" && pwd -P) || base=${d%/*}
+    target=$base/${d##*/}
+    # List cwd links in one process. PIDs may disappear during the listing.
+    # Require our own link as evidence that we could enumerate /proc.
+    links=$(LC_ALL=C QUOTING_STYLE=literal ls -ldnq -- /proc/[0-9]*/cwd 2>/dev/null)
+    case "$links" in *" /proc/$$/cwd -> "*) ;; *) refuse 'cannot list process cwd links';; esac
+    while IFS= read -r line; do
+        case "$line" in *" -> $target"|*" -> $target (deleted)") ;; *) continue;; esac
+        link=${line%%" -> "*}
+        p=${link##*" /proc/"}
+        p=${p%/cwd}
+        case "$p" in ''|0|1|*[!0-9]*) continue;; esac
+        # The listing is only a shortlist. Verify the current literal cwd
+        # before signalling, including Linux's suffix for an unlinked cwd.
+        cwd=$(readlink "/proc/$p/cwd" 2>/dev/null) || continue
+        case "$cwd" in "$target"|"$target (deleted)")
+            kill -KILL "$p" 2>/dev/null || ! kill -0 "$p" 2>/dev/null || refuse 'kill survivor failed'
+            echo killed;;
+        esac
+    done <<KNC_LINKS
+$links
+KNC_LINKS
+fi
+rm -rf -- "$d" || refuse 'cannot remove task directory'
+)SH",true);
+        if (killed.find("killed")!=std::string::npos) log("signal KILL");
+    }
 };
-struct State {unsigned generated=0,total=0; bool steps=false; double progress=0; int exit=-1; bool live=false,checkpoint=false,pid=false,snapshot=false;};
+struct State {unsigned generated=0,total=0; bool steps=false; double progress=0; int exit=-1; bool live=false,checkpoint=false,pid=false,snapshot=false,started=false;};
 static State state(const Card& card) {
-    auto text=card.at("if test -f exit; then printf 'exit '; cat exit; fi; "
-        "if test -f pid; then p=$(cat pid); case $p in ''|*[!0-9]*) exit 2;; esac; echo pid 1; "
-        "if kill -0 \"$p\" 2>/dev/null; then echo live 1; fi; fi; "
+    auto text=card.at("if test -d started; then echo started 1; fi; "
+        "if test -f exit; then printf 'exit '; cat exit; fi; "
+        "if test -f pid && test ! -L pid; then p=$(cat pid); case $p in ''|0|1|*[!0-9]*) echo started 1;; *) echo pid 1; "
+        "if kill -0 \"$p\" 2>/dev/null; then echo live 1; fi;; esac; fi; "
         "if test -f generation; then printf 'generation '; cat generation; fi; "
         "if test -f progress; then printf 'progress '; cat progress; fi; "
         "if test -f snapshot; then echo snapshot 1; fi; "
@@ -235,6 +348,7 @@ static State state(const Card& card) {
     while (in>>k>>v) {
         if (!std::isfinite(v)) throw std::runtime_error("non-finite remote status");
         if (k=="exit") {if (v<0 || v>255 || v!=std::floor(v)) throw std::runtime_error("invalid exit status"); s.exit=int(v);}
+        else if (k=="started") s.started=v==1;
         else if (k=="live") s.live=v==1; else if (k=="pid") s.pid=v==1;
         else if (k=="snapshot") s.snapshot=v==1;
         else if (k=="checkpoint") s.checkpoint=v==1;
@@ -393,7 +507,99 @@ public:
         else {fs::remove("knc_snapshot.tmp");log("ignored invalid graphics snapshot");}
     }
 };
-struct ControlExit {int code;bool finish;};
+// BOINC may empty an aborted slot before another task can clean its lease.
+static fs::path orphan_store(const Config& c) {
+    APP_INIT_DATA aid;
+    boinc_get_init_data(aid);
+    return aid.project_dir[0]?posix(aid.project_dir):c.package;
+}
+#include "knc_lease.h"
+struct Restarts {
+    int used=0;
+    bool pending=false;
+    Restarts() {
+        if (!fs::exists("knc_restarts")) return;
+        std::ifstream in("knc_restarts");
+        if (!(in>>used>>pending) || used<0 || used>100)
+            throw AdmissionWait("invalid knc_restarts in task slot");
+    }
+    void save(bool reset_pending) {
+        pending=reset_pending;
+        replace_file("knc_restarts",std::to_string(used)+(pending?" 1\n":" 0\n"));
+    }
+};
+static int defer_setup(Graphics& graphics,const std::exception& fault) {
+    log(fault.what());
+    graphics.status=KNC_SETUP_FAULT;
+    graphics.publish();
+    // Give an active graphics reader a frame before releasing the mapping.
+    boinc_sleep(1);
+    return boinc_temporary_exit(3600,fault.what(),true);
+}
+static int finish_abort(Lease* lease,Turn* turn,Graphics& graphics) {
+    cleaning_abort=true;
+    graphics.status=KNC_FINISHED;graphics.publish();
+    try {
+        if(lease && lease->owned){
+            replace_file("knc_aborted",lease->record.dir+"\n");
+            try {lease->clean();}
+            catch(const Unreachable& e){
+                log("abort recorded orphan "+lease->record.dir+": "+e.what());
+                return finish_with_notice(202);
+            }
+            catch(const CleanupDeferred& e){
+                log("abort recorded orphan "+lease->record.dir+": "+e.what());
+                return finish_with_notice(202);
+            }
+            lease->release("aborted");
+            fs::remove("knc_aborted");
+            log("remote cleaned on abort");
+        } else if(lease) lease->finish_turn("aborted");
+        else if(turn) close_with_retry([&]{turn->finish("aborted");});
+        log("abort acknowledged");
+        return finish_with_notice(202);
+    } catch(const std::exception& e){
+        log(e.what());return boinc_temporary_exit(60,e.what(),true);
+    }
+}
+static void forward_science() {
+    // Real 196/mt results declare no output files. BOINC sends this
+    // process's stderr to the validator, not our private diagnostic file.
+    // Forward the complete stream, including all present/future science
+    // tags, without parsing, rounding or inventing a result on failure.
+    std::ifstream science(resolved("nbody_stderr.txt"),std::ios::binary);
+    if (!science) throw std::runtime_error("cannot read downloaded science stderr");
+    char buffer[8192];
+    while (science.read(buffer,sizeof(buffer)) || science.gcount())
+        std::cerr.write(buffer,science.gcount());
+    std::cerr.flush();
+    if (science.bad() || !std::cerr) throw std::runtime_error("cannot forward science stderr");
+}
+static int finish_collected(bool replay) {
+    try {
+        if (replay) {
+            // BOINC appends to slot stderr on restart. Remove a partial or full
+            // prior report before forwarding so the validator gets one copy.
+            std::uintmax_t offset;
+            if (!(std::ifstream("knc_collected")>>offset))
+                throw std::runtime_error("cannot read collected result marker");
+            if (fs::file_size(STDERR_FILE)>offset) fs::resize_file(STDERR_FILE,offset);
+        }
+        forward_science();
+    } catch(const std::exception& e){
+        log(e.what());
+        return boinc_temporary_exit(60,e.what(),true);
+    }
+    for(auto file:{"knc_restarts","knc_checkpoint"}){
+        std::error_code ec;
+        fs::remove(file,ec);
+        if(ec) log("cannot remove "+std::string(file)+": "+ec.message());
+    }
+    boinc_fraction_done(1);
+    log("finished");
+    return finish_with_notice(0);
+}
+struct QuitRequest {};
 int main(int argc,char** argv) {
     BOINC_OPTIONS opt; boinc_options_defaults(opt); opt.direct_process_action=0; opt.normal_thread_priority=1;
     if (boinc_init_options(&opt)) return 2;
@@ -403,7 +609,14 @@ int main(int argc,char** argv) {
     std::unique_ptr<Turn> turn;
     std::unique_ptr<Config> configuration;
     std::unique_ptr<Card> remote;
+    std::unique_ptr<Lease> lease;
+    auto close_idle_turn=[&](const char* reason) {
+        if (lease && !turn->retain) lease->finish_turn(reason);
+    };
     try {
+        // BOINC clears the slot when it retires the task. Until then a restart
+        // can report the local result even if the card remains unreachable.
+        if (fs::exists("knc_collected")) return finish_collected(true);
         fs::path fake;
         int first=1;
         if (argc>1 && std::string(argv[1])=="--fake-card") {
@@ -418,45 +631,123 @@ int main(int argc,char** argv) {
         executable[length]=0;
         fs::path exe=fs::path(executable).parent_path();
         fs::path cfg=fs::exists("knc_wrapper.cfg")?fs::absolute("knc_wrapper.cfg"):exe/"knc_wrapper.cfg";
-        configuration=std::make_unique<Config>(cfg,exe);Config& c=*configuration;
+        try {configuration=std::make_unique<Config>(cfg,exe);}
+        catch (const std::exception& e) {throw SetupFault(cfg.string()+": "+e.what());}
+        Config& c=*configuration;
         auto profile=trim(read(c.package/"release-profile.txt"));
         if (profile=="release" || profile=="release-exact") log("release_profile="+profile);
         remote=std::make_unique<Card>(c,fake);Card& card=*remote;
         Task task(incoming,c,card);
         bool leased=fs::exists("knc_remote");
         turn=std::make_unique<Turn>(c);
-        auto admission=[&] {
+        turn->retain=leased;
+        lease=std::make_unique<Lease>(c,card,*turn);
+        auto release_lease=[&](const char* reason) {
+            // Admission can be interrupted with an app already stopped. Its
+            // periodic checkpoint is atomically published by the card app.
+            if (lease->owned && lease->record.phase!="close") {
+                if (card.directory_exists() && !card.at("if test -f "+quote(task.checkpoint)+"; then echo yes; fi").empty()) {
+                    card.copy("knc_checkpoint.tmp",task.checkpoint,false);
+                    fs::rename("knc_checkpoint.tmp","knc_checkpoint");
+                    boinc_checkpoint_completed();
+                }
+                lease->clean();
+            }
+            turn->retain=false;
+            if(lease->owned) lease->release(reason);
+            else lease->finish_turn(reason);
+        };
+        auto admission=[&](bool suspended_on_entry=false) {
             auto paused=Clock::now();
+            auto fault_since=Clock::time_point{};
+            std::string previous;
             while (true) {
                 BOINC_STATUS b;boinc_get_status(&b);
-                if(b.abort_request){
-                    if(fs::exists("knc_remote")){auto q=state(card);if(q.live)card.signal("KILL");card.clean();turn->retain=false;}
-                    turn->finish("aborted");throw ControlExit{202,true};
-                }
+                if(b.abort_request) throw AbortRequest{};
                 if(b.quit_request||b.no_heartbeat){
-                    if(turn->retain)throw Unreachable("quit while awaiting card admission; stopped lease retained");
-                    turn->finish("quit");throw ControlExit{0,false};
+                    if(turn->retain) release_lease("quit during admission");
+                    else lease->finish_turn("quit");
+                    throw QuitRequest{};
                 }
-                if(!b.suspended && turn->ready())return;
-                if(b.suspended && std::chrono::duration<double>(Clock::now()-paused).count()>=c.booking_suspend_timeout)
-                    turn->finish("long suspension");
-                graphics.status=b.suspended?KNC_SUSPENDED:KNC_WAITING;graphics.publish();
+                std::string blocked;
+                bool ledger_error=false;
+                unsigned waiting_status=KNC_WAITING;
+                try {
+                    if (!b.suspended) {
+                        if (turn->ready()) return;
+                        if (fs::exists(c.latch)) {blocked="dma_stop_latch present: "+c.latch.string();waiting_status=KNC_WAIT_LATCH;}
+                        else {blocked="waiting for a foreign booking turn";waiting_status=KNC_WAIT_TURN;}
+                        paused=Clock::now();
+                    } else if (std::chrono::duration<double>(Clock::now()-paused).count()>=c.booking_suspend_timeout ||
+                               (suspended_on_entry && !turn->saved_id().empty()))
+                        turn->finish("long suspension");
+                } catch (const AdmissionWait& e) {
+                    ledger_error=true;blocked=e.what();waiting_status=KNC_WAIT_LEDGER;
+                } catch (const SetupFault&) {
+                    if (lease->owned) release_lease("setup-fault");
+                    throw;
+                }
+                if (blocked!=previous) {
+                    if (!blocked.empty()) log("awaiting admission: "+blocked);
+                    previous=blocked;
+                }
+                if (ledger_error) {
+                    if(fault_since==Clock::time_point{}) fault_since=Clock::now();
+                    if(std::chrono::duration<double>(Clock::now()-fault_since).count()>=c.ledger_fault_timeout){
+                        if(lease->owned) release_lease("ledger fault timeout");
+                        throw SetupFault(blocked);
+                    }
+                } else if(!b.suspended) fault_since={};
+                graphics.status=b.suspended && !ledger_error?KNC_SUSPENDED:waiting_status;graphics.publish();
                 boinc_sleep(.1);
             }
         };
-        if(leased){auto prior=state(card);if(prior.live){turn->retain=true;card.signal("STOP");}}
-        admission();
-        if (!leased) {
-            card.exec("test -d "+quote(card.dir)+" || mkdir "+(fake.empty()?"-p -- ":"-- ")+quote(card.dir));
-            write("knc_remote",card.dir+"\n");
+        Restarts restarts;
+        if(leased && trim(read("knc_aborted"))==card.dir) {
+            admission();
+            log("same-slot abort cleanup");
+            return finish_abort(lease.get(),turn.get(),graphics);
         }
-        State s=state(card);
-        if (!s.pid && s.exit<0) {
+        if(leased && lease->record.phase!="active"){
+            if(lease->record.phase=="cleanup") {admission();lease->clean();}
+            if(!lease->release("deferred cleanup")) throw AdmissionWait("turn close pending");
+            lease->record.failures=0;lease->record.phase="active";
+            leased=false;turn->retain=false;
+        }
+        bool has_dir=leased && card.directory_exists();
+        if (has_dir) {
+            auto prior=state(card);
+            turn->retain=(prior.exit<0 && (prior.started || prior.live));
+            if(prior.exit<0 && prior.live) card.signal("STOP");
+        } else turn->retain=leased;
+        admission();
+        clean_orphans(c,card,*turn,[&]{admission();});
+        admission();
+        auto create_dir=[&] {
+            lease->record.phase="active";lease->record.failures=0;
+            lease->create();
+            card.exec("test -d "+quote(card.dir)+" || mkdir "+(fake.empty()?"-p -- ":"-- ")+quote(card.dir));
+        };
+        auto reset_attempt=[&] {
+            if(lease->owned) lease->clean();
+            create_dir();
+            restarts.save(false);
+        };
+        if (restarts.pending) reset_attempt();
+        else if (!has_dir) {
+            if (leased) {
+                log("lost card directory "+card.dir+"; checking for surviving processes");
+                lease->clean();
+            }
+            create_dir();
+        }
+        auto launch=[&] {
+            if (!fs::is_regular_file(c.package/c.app))
+                throw SetupFault("card package missing app: "+(c.package/c.app).string());
             for (const auto& entry:fs::directory_iterator(c.package)) {
                 auto name=entry.path().filename().string();
                 if (entry.is_regular_file() && (name==c.app || name.find(".so")!=name.npos)) card.copy(entry.path(),card.dir+"/"+name,true);
             }
-            if (!fs::is_regular_file(c.package/c.app)) throw std::runtime_error("card package missing app");
             task.stage(card);
             if (fs::exists("knc_checkpoint")) {
                 card.copy("knc_checkpoint",task.checkpoint,true); log("checkpoint uploaded for restart");
@@ -471,10 +762,13 @@ int main(int argc,char** argv) {
             admission();
             turn->retain=true; // An uncertain launch must retain its ledger turn and remote lease.
             card.at("chmod u+x "+quote(c.app)+" && if mkdir started 2>/dev/null; then nohup sh ./run.sh >stdout.txt 2>stderr.txt </dev/null & fi");
-        } else {
+        };
+        State s=state(card);
+        if (!s.started && !s.pid && s.exit<0) launch();
+        else {
             log("reattached remote lease");
             BOINC_STATUS initial; boinc_get_status(&initial);
-            if (s.live && !initial.suspended) card.signal("CONT");
+            if (s.exit<0 && s.live && !initial.suspended) card.signal("CONT");
         }
         graphics.status=KNC_RUNNING; graphics.publish();
         bool suspended=false; auto suspend_since=Clock::now();auto booking_check=Clock::now(); auto last=Clock::now()-std::chrono::hours(1);
@@ -482,34 +776,62 @@ int main(int argc,char** argv) {
         while (true) {
             graphics.heartbeat();
             BOINC_STATUS b; boinc_get_status(&b);
-            if (b.abort_request) {
-                s=state(card); if (s.live) card.signal("KILL"); card.clean(); turn->retain=false;turn->finish("aborted");log("abort acknowledged"); graphics.status=KNC_FINISHED;graphics.publish(); return boinc_finish(202);
-            }
+            if (b.abort_request) throw AbortRequest{};
             if (b.quit_request || b.no_heartbeat) {
                 s=state(card);
+                // A supervisor may have claimed started before publishing pid.
+                auto pid_deadline=Clock::now()+std::chrono::seconds(c.connect+5);
+                while (s.started && !s.pid && s.exit<0 && Clock::now()<pid_deadline) {
+                    boinc_sleep(.1);
+                    s=state(card);
+                }
                 if (s.exit<0 && s.live) {
                     card.at("rm -f checkpoint.ready; touch checkpoint.request");
                     if (suspended) {
-                        if(!turn->ready())throw Unreachable("checkpoint blocked awaiting card turn; stopped lease retained");
+                        bool ready=false;
+                        try {ready=turn->ready();} catch (const AdmissionWait& e) {log(e.what());}
+                        catch (const SetupFault&) {release_lease("setup-fault");throw;}
+                        if (!ready) {
+                            release_lease("quit during suspension");
+                            return 0;
+                        }
                         card.signal("CONT");
                     }
                     auto deadline=Clock::now()+std::chrono::duration<double>(c.checkpoint_timeout);
                     do {s=state(card); if (s.checkpoint || s.exit>=0) break; boinc_sleep(.1);} while (Clock::now()<deadline);
                     if (!s.checkpoint && s.exit<0) throw Unreachable("checkpoint request timed out; remote lease retained");
                 }
-                if (s.exit>=0) {log("completion won race with quit"); break;}
+                if (s.exit==0) {log("completion won race with quit"); break;}
+                if (s.exit>0 || !s.live) {
+                    if (!s.pid && s.exit<0) release_lease("quit before pid");
+                    else {
+                        // Keep the observed failure for the next start's restart budget.
+                        turn->retain=false;
+                        lease->finish_turn("quit after app death");
+                    }
+                    return 0;
+                }
                 if (s.live) card.signal("STOP"); // freeze the acknowledged checkpoint during transfer
                 card.copy("knc_checkpoint.tmp",task.checkpoint,false);
                 fs::rename("knc_checkpoint.tmp","knc_checkpoint"); boinc_checkpoint_completed(); log("checkpoint saved");
-                if (s.live) card.signal("KILL"); card.clean(); turn->retain=false;turn->finish("quit");log("quit acknowledged"); graphics.status=KNC_FINISHED;graphics.publish(); return 0;
+                lease->clean();turn->retain=false;lease->release("quit");log("quit acknowledged"); graphics.status=KNC_FINISHED;graphics.publish(); return 0;
             }
             if (bool(b.suspended)!=suspended) {
                 s=state(card);
                 if (!b.suspended) admission();
-                if (s.live) {card.signal(b.suspended?"STOP":"CONT");suspend_since=Clock::now(); suspended=b.suspended;graphics.status=suspended?KNC_SUSPENDED:KNC_RUNNING;graphics.publish();}
+                if (s.live) card.signal(b.suspended?"STOP":"CONT");
+                suspend_since=Clock::now();
+                suspended=b.suspended;
+                graphics.status=suspended?KNC_SUSPENDED:KNC_RUNNING;graphics.publish();
             }
-            if(suspended && std::chrono::duration<double>(Clock::now()-suspend_since).count()>=c.booking_suspend_timeout)
-                turn->finish("long suspension");
+            if(suspended && std::chrono::duration<double>(Clock::now()-suspend_since).count()>=c.booking_suspend_timeout) {
+                try {turn->finish("long suspension");}
+                catch (const AdmissionWait& e) {
+                    // The admission loop bounds a persistent append failure
+                    // and services client controls while suspension continues.
+                    admission(true);
+                } catch (const SetupFault&) {release_lease("setup-fault");throw;}
+            }
             if(!suspended && Clock::now()-booking_check>=std::chrono::seconds(1)) {
                 booking_check=Clock::now();
                 if(turn->renewal_due()) {
@@ -523,47 +845,89 @@ int main(int argc,char** argv) {
                 graphics.status=suspended?KNC_SUSPENDED:(!s.steps && s.total?KNC_GENERATING:KNC_RUNNING);graphics.publish();
                 boinc_fraction_done(s.total?(s.steps?.75+.25*s.progress:.75*s.generated/s.total):s.progress);
                 graphics.fetch(card,s,c.snapshot_interval);
-                if (s.exit>=0) break;
+                if (s.exit==0) break;
                 if (s.live) missing_since=Clock::now();
-                // The supervisor publishes exit just after the app PID vanishes.
-                if (!s.live && std::chrono::duration<double>(Clock::now()-missing_since).count()>c.connect+5)
-                    throw std::runtime_error("remote PID disappeared without exit status");
+                // Allow the supervisor time to publish exit after reaping the PID.
+                bool disappeared=!s.live && Clock::now()-missing_since>std::chrono::seconds(c.connect+5);
+                if (!suspended && (s.exit>0 || disappeared)) {
+                    std::string reason=s.exit>0?"card app exit "+std::to_string(s.exit):
+                        "remote PID disappeared without exit status";
+                    if (restarts.used>=c.app_restarts) {
+                        log(reason+"; app_restart_limit exhausted");
+                        if (s.exit>=0) break;
+                        throw std::runtime_error(reason);
+                    }
+                    admission();
+                    ++restarts.used;
+                    restarts.save(true);
+                    log(reason+"; restart "+std::to_string(restarts.used)+"/"+std::to_string(c.app_restarts));
+                    reset_attempt();
+                    launch();
+                    suspended=false;
+                    missing_since=Clock::now();
+                }
             }
             boinc_sleep(.05);
         }
         graphics.status=KNC_FINISHED; graphics.publish();
         card.copy(resolved("nbody_stdout.txt"),card.dir+"/stdout.txt",false);
         card.copy(resolved("nbody_stderr.txt"),card.dir+"/stderr.txt",false);
-        if (!s.exit) task.collect(card);
-        card.clean();turn->retain=false;turn->finish(s.exit?"app-failed":"success");
-        // Real 196/mt results declare no output files. BOINC sends this
-        // process's stderr to the validator, not our private diagnostic file.
-        // Forward the complete stream, including all present/future science
-        // tags, without parsing, rounding or inventing a result on failure.
-        std::ifstream science(resolved("nbody_stderr.txt"),std::ios::binary);
-        if (!science) throw std::runtime_error("cannot read downloaded science stderr");
-        char buffer[8192];
-        while (science.read(buffer,sizeof(buffer)) || science.gcount())
-            std::cerr.write(buffer,science.gcount());
-        std::cerr.flush();
-        if (science.bad() || !std::cerr) throw std::runtime_error("cannot forward science stderr");
-        if (s.exit) {log("card app exit "+std::to_string(s.exit)); return boinc_finish(s.exit);}
-        fs::remove("knc_checkpoint"); boinc_fraction_done(1); log("finished"); return boinc_finish(0);
-    } catch (const ControlExit& e) {
-        graphics.status=KNC_FINISHED;graphics.publish();return e.finish?boinc_finish(e.code):e.code;
+        if (!s.exit) {
+            task.collect(card);
+            // Keep the completed remote lease intact if the local commit fails.
+            try {
+                auto offset=fs::file_size(STDERR_FILE);
+                replace_file("knc_collected",std::to_string(offset)+"\n");
+            } catch(const fs::filesystem_error& e){
+                log(e.what());
+                return boinc_temporary_exit(60,e.what(),true);
+            }
+        }
+        try {
+            lease->clean();
+            turn->retain=false;
+            lease->release(s.exit?"app-failed":"success");
+        } catch(const std::exception& e){
+            if(s.exit) throw;
+            log("result collected; cleanup deferred: "+std::string(e.what()));
+        } catch(const AbortRequest&){
+            if(s.exit) throw;
+            log("result collected; cleanup interrupted by abort");
+        }
+        if (!s.exit) return finish_collected(false);
+        forward_science();
+        log("card app exit "+std::to_string(s.exit));
+        return finish_with_notice(s.exit);
+    } catch (const QuitRequest&) {
+        graphics.status=KNC_FINISHED;graphics.publish();return 0;
+    } catch(const CleanupDeferred& e){
+        log(e.what());return boinc_temporary_exit(60,cleanup_notice.empty()?e.what():cleanup_notice.c_str(),true);
+    } catch (const AbortRequest&) {
+        return finish_abort(lease.get(),turn.get(),graphics);
+    } catch (const SetupFault& e) {
+        close_idle_turn("setup-fault");
+        return defer_setup(graphics,e);
+    } catch (const AdmissionWait& e) {
+        log(e.what());
+        close_idle_turn("awaiting admission");
+        return boinc_temporary_exit(60,e.what(),true);
     } catch (const Unreachable& e) {
         graphics.status=KNC_FINISHED;graphics.publish();
         log(e.what());
-        if(turn && !turn->retain)try{turn->finish("transport-failed");}catch(const std::exception& close){log(close.what());}
+        close_idle_turn("transport-failed");
         boinc_temporary_exit(60,e.what()); return 0;
     } catch (const std::exception& e) {
         graphics.status=KNC_FINISHED;graphics.publish();
         log(e.what());
-        if(turn && turn->retain && remote)try{
-            auto q=state(*remote);if(q.live)remote->signal("KILL");remote->clean();turn->retain=false;
-        }catch(const std::exception& cleanup){log(cleanup.what());}
-        if(turn && turn->retain){boinc_temporary_exit(60,"remote state uncertain; turn and lease retained");return 0;}
-        if(turn)try{turn->finish("wrapper-failed");}catch(const std::exception& close){log(close.what());}
-        return boinc_finish(1);
+        if(lease && lease->owned) try{
+            lease->clean();
+            lease->release("wrapper-failed");
+        } catch(const AbortRequest&){return finish_abort(lease.get(),turn.get(),graphics);}
+        catch(const std::exception& cleanup){
+            log(cleanup.what());
+            return boinc_temporary_exit(60,cleanup.what(),true);
+        }
+        else close_idle_turn("wrapper-failed");
+        return finish_with_notice(1);
     }
 }

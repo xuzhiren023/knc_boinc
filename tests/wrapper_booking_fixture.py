@@ -19,6 +19,11 @@ if sys.argv[2] == 'check':
             assert r['event'] in ('finish', 'superseded')
             assert d.datetime.fromisoformat(r['endTime']).tzinfo is not None
             active.discard(r['jobId'])
+    if slot.name == 'refused-cleanup':
+        aside, = (slot/'project').glob('knc_orphan-*.aside-*')
+        assert active == {aside.read_text().splitlines()[2]}, active
+        print('PASS uncertain turn preserved in quarantined record')
+        sys.exit(0)
     assert not active, active
     print('PASS wrapper booking row shape and all task turns closed')
     sys.exit(0)

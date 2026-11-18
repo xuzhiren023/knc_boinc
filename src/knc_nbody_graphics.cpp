@@ -50,13 +50,14 @@ static void update() {
     if(before&1)return;
     memcpy(&incoming,shared,sizeof(incoming));MemoryBarrier();
     if(before!=*seq || incoming.sequence!=before)return;
-    if(incoming.magic!=KNC_GRAPHICS_MAGIC||incoming.version!=1||incoming.size!=sizeof(incoming)||incoming.status>KNC_GENERATING||!valid(incoming.snapshot))return;
+    if(incoming.magic!=KNC_GRAPHICS_MAGIC||incoming.version!=1||incoming.size!=sizeof(incoming)||incoming.status>KNC_WAIT_LEDGER||!valid(incoming.snapshot))return;
     if(!seen||before!=last_sequence){snapshot=incoming.snapshot;last_sequence=before;changed=now;seen=true;}
     // The reader holds the mapping open even after the wrapper exits.
     // Stop on its terminal status, or bound an orphan after producer loss.
     if(incoming.status==KNC_FINISHED && now-changed>std::chrono::seconds(2)) PostMessage(window,WM_CLOSE,0,0);
     if(now-changed>std::chrono::seconds(5)){state="stale - waiting";return;}
-    static const char* names[]={"running","suspended","finished","waiting","generating"};state=names[incoming.status];
+    static const char* names[]={"running","suspended","finished","waiting","generating","setup fault - see BOINC notice",
+        "waiting for DMA stop latch","waiting for a foreign turn","waiting for booking ledger - see wrapper log"};state=names[incoming.status];
 }
 static void text(float x,float y,const std::string& s){glRasterPos2f(x,y);glListBase(font);glCallLists(s.size(),GL_UNSIGNED_BYTE,s.data());}
 static bool capture_window(int width,int height) {

@@ -19,6 +19,10 @@
 #define KNC_FINISHED 2
 #define KNC_WAITING 3
 #define KNC_GENERATING 4
+#define KNC_SETUP_FAULT 5
+#define KNC_WAIT_LATCH 6
+#define KNC_WAIT_TURN 7
+#define KNC_WAIT_LEDGER 8
 /* Explicit padding keeps this ABI identical on host and K1OM. */
 typedef struct { float x,y,z; uint32_t type; } knc_body;
 typedef struct {

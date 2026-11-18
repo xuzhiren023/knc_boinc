@@ -142,14 +142,15 @@ function Choose-Settings {
         host='192.168.1.100'; user='root'; ssh_key=(Join-Path $env:USERPROFILE '.ssh\xeon_phi_rsa');
         known_hosts='C:\Users\xuzhi\Documents\gcc_knc\.work\_state\card\known_hosts';
         remote_base='/tmp/claude/claude-knc-boinc'
+        booking_ledger=(Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'card-coordination\jobs.jsonl')
     }
     $reg = Get-ItemProperty 'HKLM:\SOFTWARE\Space Sciences Laboratory, U.C. Berkeley\BOINC Setup' -ErrorAction SilentlyContinue
     if ($reg.DATADIR) { $defaults.Data = $reg.DATADIR }
     if ($reg.INSTALLDIR) { $defaults.Boinc = $reg.INSTALLDIR }
     $form = New-Object Windows.Forms.Form
-    $form.Text = "KNC BOINC - $Action"; $form.Width = 760; $form.Height = 410; $form.StartPosition = 'CenterScreen'
+    $form.Text = "KNC BOINC - $Action"; $form.Width = 760; $form.Height = 450; $form.StartPosition = 'CenterScreen'
     $fields = @{}; $y = 18
-    foreach ($name in @('Data','Boinc','host','user','ssh_key','known_hosts','remote_base')) {
+    foreach ($name in @('Data','Boinc','host','user','ssh_key','known_hosts','remote_base','booking_ledger')) {
         $label = New-Object Windows.Forms.Label; $label.Text = $name; $label.Left = 12; $label.Top = $y + 4; $label.Width = 100
         $box = New-Object Windows.Forms.TextBox; $box.Left = 120; $box.Top = $y; $box.Width = 600; $box.Text = $defaults[$name]
         $fields[$name] = $box; $form.Controls.Add($label); $form.Controls.Add($box); $y += 37
@@ -166,10 +167,36 @@ function Choose-Settings {
 function Check-Card($Config) {
     $cfg = @{}
     foreach ($line in ($Config -split "`r?`n")) {
-        if ($line -match '^\s*([A-Za-z_][A-Za-z_0-9]*)=(.*)$') { $cfg[$matches[1]] = $matches[2].Trim() }
+        if ($line -match '^\s*([A-Za-z_][A-Za-z_0-9]*)\s*=(.*)$') { $cfg[$matches[1]] = $matches[2].Trim() }
     }
     foreach ($key in @('host','user','ssh_key','known_hosts','ssh_path','scp_path')) {
         if (-not $cfg[$key]) { throw "Missing wrapper setting: $key" }
+    }
+    if ($cfg.card_booking -ne '0') {
+        # Older installations keep their config bytes and use the wrapper's legacy default.
+        $ledger = $cfg.booking_ledger
+        if ($cfg.ContainsKey('booking_ledger') -and -not $ledger) { throw 'Missing path for booking_ledger' }
+        if (-not $ledger) {
+            $ledger = if ($TestRoot) { Join-Path $TestRoot 'card-coordination\jobs.jsonl' }
+                      else { 'C:\Users\xuzhi\Documents\card-coordination\jobs.jsonl' }
+        }
+        if (-not [IO.Path]::IsPathRooted($ledger)) { $ledger = Join-Path $Project $ledger }
+        $folder = Split-Path -Parent (Full $ledger)
+        if ($TestRoot -and -not $folder.StartsWith($TestRoot + '\', [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Test booking_ledger outside fixture: $ledger"
+        }
+        if (-not (Test-Path -LiteralPath $folder -PathType Container)) { throw "Missing booking_ledger folder: $folder" }
+        $probe = Join-Path $folder ('.knc-write-' + [guid]::NewGuid().ToString('N'))
+        try {
+            $stream = [IO.File]::Open($probe, 'CreateNew', 'Write', 'None')
+            try { $stream.WriteByte(0) } finally { $stream.Dispose(); [IO.File]::Delete($probe) }
+        } catch { throw "Cannot write to booking_ledger folder $folder : $_" }
+        # FileMode.Open never creates or truncates the shared ledger.
+        try {
+            $stream = [IO.File]::Open($ledger, 'Open', 'Write', 'ReadWrite')
+            try { [void]$stream.Seek(0, 'End') } finally { $stream.Dispose() }
+        } catch { throw "Cannot open existing booking_ledger for append $ledger : $_" }
+        Write-Log "Verified writable booking_ledger: $ledger"
     }
     if ($TestRoot) { Write-Log 'TEST: card prerequisite adapter'; return }
     foreach ($key in @('ssh_key','known_hosts','ssh_path','scp_path')) {
@@ -307,7 +334,7 @@ try {
         $cfgPath = Join-Path $Project 'knc_wrapper.cfg'
         if ($owner -and (Test-Path -LiteralPath $cfgPath)) { $config = [IO.File]::ReadAllText($cfgPath) }
         else {
-            if ($TestRoot) { $settings = @{host='fake-card';user='fixture';ssh_key='fake-key';known_hosts='fake-hosts';remote_base='/tmp/test'} }
+            if ($TestRoot) { $settings = @{host='fake-card';user='fixture';ssh_key='fake-key';known_hosts='fake-hosts';remote_base='/tmp/test';booking_ledger=(Join-Path $TestRoot 'card-coordination\jobs.jsonl')} }
             $config = @"
 host=$($settings.host)
 user=$($settings.user)
@@ -323,6 +350,9 @@ poll_interval=10
 snapshot_interval=5
 connect_timeout=10
 retry_limit=3
+card_booking=1
+booking_ledger=$($settings.booking_ledger)
+checkpoint_interval=120
 checkpoint_timeout=60
 "@
         }
