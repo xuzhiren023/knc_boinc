@@ -14,30 +14,55 @@ def summarize(log, threads):
         raise ValueError('missing initial-map, checkpoint or snapshot measurements')
 
     maps = phases['nbMapForceBody'][1]
-    rows = [dict(field.split('=') for field in line.split()[1:])
-            for line in log.splitlines() if line.startswith('WALK_PROFILE ')]
-    if (maps != 129 or phases['nbMakeTree'][1] != maps or phases['steps'][1] != 128
-            or len(rows) != maps * threads):
+    if maps != 129 or phases['nbMakeTree'][1] != maps or phases['steps'][1] != 128:
         raise ValueError('expected setup and 128 forward maps')
-    for index in range(maps):
-        group = rows[index*threads:(index+1)*threads]
-        if ([int(row['thread']) for row in group] != list(range(threads))
-                or any(int(row['team']) != threads or int(row['step']) != max(0, index-1)
-                       for row in group)
-                or sum(int(row['bodies']) for row in group) != 40000):
-            raise ValueError(f'incomplete 40000-body map {index}')
-        for row in group:
-            walk, external, active = (float(row[name]) for name in ('walk', 'external', 'active'))
-            if (not all(math.isfinite(t) for t in (walk, external, active))
-                    or min(walk, external) < 0 or walk + external > active + 2e-9):
-                raise ValueError(f'inconsistent worker timings in map {index}')
 
+    # The setup map and first forward map both report step zero. The setup
+    # marker is emitted after its rows, even if a worker line was truncated.
+    fields = 'step thread team bodies nodes interactions cells walk active external'.split()
+    groups = [[] for _ in range(maps)]
+    malformed = 0
+    for setup_map, block in ((True, log[:initial.start()]), (False, log[initial.end():])):
+        for line in block.splitlines():
+            if 'WALK_PROFILE' not in line:
+                continue
+            try:
+                prefix, *pieces = line.split()
+                row = dict(piece.split('=') for piece in pieces)
+                if prefix != 'WALK_PROFILE' or len(pieces) != len(fields) or row.keys() != set(fields):
+                    raise ValueError
+                step, thread, team, bodies, nodes, hits, cells = (int(row[k]) for k in fields[:7])
+                walk, external, active = (float(row[k]) for k in ('walk', 'external', 'active'))
+                if (not 0 <= step < maps - 1 or (setup_map and step != 0)
+                        or team != threads or not 0 <= thread < team or bodies < 0
+                        or not 0 <= cells <= hits <= nodes
+                        or not all(math.isfinite(t) for t in (walk, external, active))
+                        or min(walk, external) < 0 or walk + external > active + 2e-9):
+                    raise ValueError
+            except (ValueError, KeyError):
+                malformed += 1
+                continue
+            groups[0 if setup_map else step + 1].append((thread, bodies, walk, external))
+
+    def complete(group):
+        return (sorted(r[0] for r in group) == list(range(threads))
+                and sum(r[1] for r in group) == 40000)
+
+    forward = [group for group in groups[1:] if complete(group)]
+    print(f'WALK_PROFILE malformed rows {malformed}, complete setup maps {int(complete(groups[0]))}/1, '
+          f'complete forward maps {len(forward)}/{maps-1}')
+    if not forward:
+        raise ValueError('no complete forward walk maps')
+    # Match the inclusive PHASE totals to the same 128-map scope. Only the
+    # two per-worker components are estimated when some maps are missing.
+    scale = (maps - 1) / len(forward)
+    if len(forward) < maps - 1:
+        print(f'walk and external totals estimated from complete maps (factor {scale:.6f}); '
+              'remaining force time is the corresponding residual')
     tree = phases['nbMakeTree'][0] - float(initial[1])
     force = phases['nbMapForceBody'][0] - float(initial[2])
-    def worker_average(field):
-        return sum(float(row[field]) for row in rows[threads:]) / threads
-    walk = worker_average('walk')
-    external = worker_average('external')
+    walk = sum(r[2] for group in forward for r in group) * scale / threads
+    external = sum(r[3] for group in forward for r in group) * scale / threads
     if min(external, walk) <= 0:
         raise ValueError('missing walk or Milky Way acceleration timing')
     setup = phases['setup'][0]

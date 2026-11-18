@@ -1,0 +1,245 @@
+--- a/nbody/src/nbody_grav.c
++++ b/nbody/src/nbody_grav.c
+@@ -29,6 +29,9 @@
+ #include "nbody_walk_snapshot.h"
+ #include "nbody_walk_order.h"
+ #include "nbody_walk_memory_proof.h"
++#if NBODY_WALK_PACKET
++#include "nbody_walk_packet.h"
++#endif
+ 
+ /* Preserve upstream scheduling unless the build selects a force chunk. */
+ #ifndef NBODY_FORCE_CHUNK
+@@ -296,8 +299,14 @@
+ static inline void nbMapForceBody(const NBodyCtx* ctx, NBodyState* st)
+ {
+     int i;
+-#if NBODY_WALK_ORDER
++#if NBODY_WALK_ORDER || NBODY_WALK_PACKET
+     int* nb_order = nbWalkOrder(ctx, st);
++#endif
++#if NBODY_WALK_PACKET
++    /* Custom Lua potentials can depend on the per-worker call sequence.
++     * Keep stock scheduling and scalar calls if the permutation is unavailable. */
++    const int width = nb_order ? 8 : 1;
++    const int packets = st->nbody / width + (st->nbody % width != 0);
+ #endif
+ #if NBODY_VECTOR_GRAVITY
+     int base;
+@@ -383,7 +392,28 @@
+ #endif
+ #endif
+   #endif
+-#if NBODY_WALK_ORDER
++#if NBODY_WALK_PACKET
++    for (int packet = 0; packet < packets; ++packet)
++    {
++        const int base = packet * width;
++        const unsigned count = nbody - base < width ? nbody - base : width;
++        const Body* targets[8];
++        mwvector group[8];
++        unsigned missing = 0;
++        if (nb_order) {
++            for (unsigned lane = 0; lane < 8; ++lane) {
++                const int idx = base + (lane < count ? lane : 0);
++                targets[lane] = bodies + nb_order[idx];
++            }
++            missing = nbPacketGravity(group, ctx, (const NBodyNode*)st->tree.root, targets, count);
++        } else {
++            targets[0] = bodies + base;
++            group[0] = nbGravity(ctx, st, targets[0]);
++        }
++        for (unsigned lane = 0; lane < count; ++lane) {
++            if (missing & (1u << lane)) nbReportTreeIncest(ctx, st);
++            i = (int)(targets[lane] - bodies);
++#elif NBODY_WALK_ORDER
+     for (int nb_walk = 0; nb_walk < nbody; ++nb_walk)
+     {
+         i = nb_order ? nb_order[nb_walk] : nb_walk;
+@@ -400,7 +430,9 @@
+             case EXTERNAL_POTENTIAL_DEFAULT:
+                 //mw_printf("DEFAULT POTENTIAL - TREE\n");
+                 b = &bodies[i];
+-#if NBODY_VECTOR_GRAVITY
++#if NBODY_WALK_PACKET
++                a = group[lane];
++#elif NBODY_VECTOR_GRAVITY
+                 a = group[i-base];
+ #else
+                 a = nbGravity(ctx, st, b);
+@@ -423,7 +455,9 @@
+ 
+             case EXTERNAL_POTENTIAL_NONE:
+                 //mw_printf("NULL POTENTIAL - TREE\n");
+-#if NBODY_VECTOR_GRAVITY
++#if NBODY_WALK_PACKET
++                accels[i] = group[lane];
++#elif NBODY_VECTOR_GRAVITY
+                 accels[i] = group[i-base];
+ #else
+                 accels[i] = nbGravity(ctx, st, &bodies[i]);
+@@ -432,7 +466,9 @@
+ 
+             case EXTERNAL_POTENTIAL_CUSTOM_LUA:
+                 //mw_printf("CUSTOM POTENTIAL - TREE\n");
+-#if NBODY_VECTOR_GRAVITY
++#if NBODY_WALK_PACKET
++                a = group[lane];
++#elif NBODY_VECTOR_GRAVITY
+                 a = group[i-base];
+ #else
+                 a = nbGravity(ctx, st, &bodies[i]);
+@@ -448,16 +484,17 @@
+                 mw_fail("Bad external potential type: %d\n", ctx->potentialType);
+         }
+     }
+-#if NBODY_VECTOR_GRAVITY
+-    }
+-#elif NBODY_WALK_PROFILE
++#if NBODY_VECTOR_GRAVITY || NBODY_WALK_PACKET
++    }
++#endif
++#if NBODY_WALK_PROFILE && !NBODY_VECTOR_GRAVITY
+     nbWalkThread.active = omp_get_wtime() - nb_loop_start;
+     nb_rows[omp_get_thread_num()] = nbWalkThread;
+     }
+     nbWalkProfilePrint(st, nb_rows);
+     free(nb_rows);
+ #endif
+-#if NBODY_WALK_ORDER
++#if NBODY_WALK_ORDER || NBODY_WALK_PACKET
+     free(nb_order);
+ #endif
+ }
+--- /dev/null
++++ b/nbody/src/nbody_walk_packet.h
+@@ -0,0 +1,129 @@
++/* Shared-source depth-first walk. Each accumulator lane belongs to one target. */
++#ifndef NBODY_WALK_PACKET_H
++#define NBODY_WALK_PACKET_H
++
++typedef double NBPacketVec __attribute__((vector_size(64)));
++
++static inline NBPacketVec nbPacketSplat(double value)
++{
++    return (NBPacketVec){value, value, value, value, value, value, value, value};
++}
++
++/* One mask bit per target. Use KNC's ordered <= with the operands reversed. */
++static inline unsigned nbPacketAccept(NBPacketVec distance, double threshold)
++{
++#ifdef __MIC__
++    unsigned char bits;
++    NBPacketVec r = nbPacketSplat(threshold);
++    __asm__("vcmppd $2, %g1, %g2, %0" : "=YK"(bits) : "YJ"(distance), "YJ"(r));
++    return bits;
++#else
++    unsigned bits = 0;
++    for (unsigned i = 0; i < 8; ++i)
++        bits |= (unsigned)(distance[i] >= threshold) << i;
++    return bits;
++#endif
++}
++
++static inline NBPacketVec nbPacketSelect(unsigned char bits, NBPacketVec yes, NBPacketVec no)
++{
++#ifdef __MIC__
++    NBPacketVec result;
++    __asm__("vblendmpd %g1, %g2, %g0%{%3%}" : "=YJ"(result) : "YJ"(yes), "YJ"(no), "YL"(bits));
++    return result;
++#else
++    for (unsigned i = 0; i < 8; ++i)
++        if (bits & (1u << i)) no[i] = yes[i];
++    return no;
++#endif
++}
++
++static inline NBPacketVec nbPacketSoftening(const NBodyCtx* ctx, const Body* const targets[8],
++                                            int sourceType)
++{
++    NBPacketVec soft;
++    for (unsigned lane = 0; lane < 8; ++lane) {
++        const int sum = sourceType + Type(targets[lane]);
++        soft[lane] = ctx->eps2[sum == -2 ? 2 : sum == 2 ? 0 : 1];
++    }
++    return soft;
++}
++
++/* targets[] contains eight valid pointers. Tail slots repeat the first target
++ * and are excluded from both the traversal and the output by the initial mask. */
++static unsigned __attribute__((noinline, noclone))
++nbPacketGravity(mwvector out[8], const NBodyCtx* ctx, const NBodyNode* q,
++                const Body* const targets[8], unsigned count)
++{
++    NBPacketVec px, py, pz, ax = {0}, ay = {0}, az = {0};
++    NBPacketVec soft[3];
++    const NBPacketVec one = nbPacketSplat(1.0);
++    const unsigned valid = (1u << count) - 1;
++    unsigned active = valid, seen = 0, depth = 0;
++    /* A split pushes only when both subsets are nonempty. At most seven
++     * strict subsets of a nonempty eight-lane mask can nest. */
++    struct { const NBodyNode* next; unsigned mask; } resume[7];
++
++    for (int type = -1; type <= 1; ++type)
++        soft[type + 1] = nbPacketSoftening(ctx, targets, type);
++    for (unsigned i = 0; i < 8; ++i) {
++        px[i] = Pos(targets[i]).x;
++        py[i] = Pos(targets[i]).y;
++        pz[i] = Pos(targets[i]).z;
++    }
++
++    while (q) {
++        while (depth && q == resume[depth-1].next)
++            active = resume[--depth].mask;
++        NBPacketVec x = Pos(q).x - px, y = Pos(q).y - py, z = Pos(q).z - pz;
++        NBPacketVec d = z*z + (y*y + x*x);
++        const int type = Type(q);
++        const unsigned accepted = type ? active : active & nbPacketAccept(d, Rcrit2(q));
++        const unsigned descend = active ^ accepted;
++        unsigned hit = accepted;
++        if (type) {
++            unsigned self = 0;
++            for (unsigned i = 0; i < 8; ++i)
++                self |= (unsigned)((const Body*)q == targets[i]) << i;
++            seen |= active & self;
++            hit &= ~self;
++        }
++        if (hit) {
++            NBPacketVec eps = type >= -1 && type <= 1 ? soft[type+1] : nbPacketSoftening(ctx, targets, type);
++            /* Feed inert lanes a normal denominator, including the self lane. */
++            d = nbPacketSelect(hit, d + eps, one);
++            NBPacketVec r;
++            for (unsigned i = 0; i < 8; ++i) r[i] = mw_sqrt(d[i]);
++            const NBPacketVec factor = (Mass(q) / r) / d;
++            NBPacketVec nx = ax + factor*x, ny = ay + factor*y, nz = az + factor*z;
++            if (!type && ctx->useQuad) {
++                const NBPacketVec qx = (Quad(q).xx*x + Quad(q).xy*y) + Quad(q).xz*z;
++                const NBPacketVec qy = (Quad(q).xy*x + Quad(q).yy*y) + Quad(q).yz*z;
++                const NBPacketVec qz = (Quad(q).xz*x + Quad(q).yz*y) + Quad(q).zz*z;
++                const NBPacketVec dot = (qx*x + qy*y) + qz*z;
++                const NBPacketVec inv = one / ((d*d)*r);
++                const NBPacketVec phi = (2.5 * (inv*dot)) / d;
++                nx = (nx + phi*x) - inv*qx;
++                ny = (ny + phi*y) - inv*qy;
++                nz = (nz + phi*z) - inv*qz;
++            }
++            ax = nbPacketSelect(hit, nx, ax);
++            ay = nbPacketSelect(hit, ny, ay);
++            az = nbPacketSelect(hit, nz, az);
++        }
++        if (descend) {
++            if (accepted) {
++                resume[depth].next = Next(q);
++                resume[depth++].mask = active;
++                active = descend;
++            }
++            q = More(q);
++        } else {
++            q = Next(q);
++        }
++    }
++    for (unsigned i = 0; i < count; ++i)
++        out[i] = (mwvector){ax[i], ay[i], az[i], 0.0};
++    return valid & ~seen;
++}
++#endif
