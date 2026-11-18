@@ -14,11 +14,11 @@ client=$(cygpath -am build/boinc/boinc_fake_client.exe)
 run=$(mktemp -d build/wrapper/test.XXXXXX)
 scenarios=("$@")
 if [[ ${#scenarios[@]} == 0 ]]; then
-    scenarios=(forum-contract sample-contract normal suspend quit abort unreachable graphics graphics-launch setup-progress checkpoint-config booking booking-disabled booking-requeue booking-quit scp-options cleanup-status app-killed restart-limit directory-lost ledger-missing latch-present bad-config abort-offline abort-same backoff-orphan orphan-invalid midrun-latch quit-dead quit-no-pid suspended-restart ledger-timeout admission-quit sibling-backoff killed-owner refused-cleanup restart-start orphan-offline collected-cleanup)
+    scenarios=(forum-contract sample-contract normal suspend quit abort unreachable graphics graphics-launch setup-progress checkpoint-config booking booking-disabled booking-requeue booking-quit scp-options cleanup-status app-killed restart-limit directory-lost periodic-lost periodic-fail periodic-suspend setup-quit slow-copy ledger-missing latch-present bad-config abort-offline abort-same backoff-orphan orphan-invalid midrun-latch quit-dead quit-no-pid suspended-restart ledger-timeout admission-quit sibling-backoff killed-owner refused-cleanup restart-start orphan-offline collected-cleanup)
 fi
 # Targeted recovery tests need an uninterrupted reference too.
 case " ${scenarios[*]} " in
-    *" quit "*|*" app-killed "*|*" directory-lost "*|*" restart-start "*|*" collected-cleanup "*)
+    *" quit "*|*" app-killed "*|*" directory-lost "*|*" periodic-lost "*|*" periodic-fail "*|*" restart-start "*|*" collected-cleanup "*)
         [[ " ${scenarios[*]} " == *" normal "* ]] || scenarios=(normal "${scenarios[@]}") ;;
 esac
 for scenario in "${scenarios[@]}"; do
@@ -46,7 +46,7 @@ bodies=1024
 card_booking=0
 dma_stop_latch=$(cygpath -am "$slot/card/.dma-stop")
 CFG
-    if [[ "$scenario" == setup-progress || "$scenario" == checkpoint-config || "$scenario" == booking* ]]; then
+    if [[ "$scenario" == setup-quit || "$scenario" == setup-progress || "$scenario" == checkpoint-config || "$scenario" == booking* ]]; then
         cp tests/wrapper_science.sh "$slot/package/milkyway_nbody.exe"
         chmod +x "$slot/package/milkyway_nbody.exe"
         interval=120
@@ -57,7 +57,7 @@ CFG
         fi
     fi
     if [[ "$scenario" == booking-disabled ]]; then touch "$slot/card/.dma-stop"; fi
-    if [[ "$scenario" == scp-options || "$scenario" == cleanup-status ]]; then
+    if [[ "$scenario" == slow-copy || "$scenario" == scp-options || "$scenario" == cleanup-status ]]; then
         cp tests/wrapper_transport_stub.sh "$slot/transport.exe"
         chmod +x "$slot/transport.exe"
         cat >> "$slot/knc_wrapper.cfg" <<CFG
@@ -69,7 +69,36 @@ scp_path=$(cygpath -am "$slot/transport.exe")
 retry_limit=0
 CFG
     fi
+    if [[ "$scenario" == periodic-fail || "$scenario" == periodic-suspend ]]; then
+        # Periodic copies go through a local scp stub; the task keeps full retries elsewhere.
+        mkdir "$slot/card/task-1-1"
+        cygpath -au "$slot/card/task-1-1" > "$slot/knc_remote"
+        cp tests/wrapper_periodic_copy.sh "$slot/transport.exe"
+        chmod +x "$slot/transport.exe"
+        if [[ "$scenario" == periodic-fail ]]; then touch "$slot/periodic-fail"
+        else cp tests/wrapper_periodic_copy.sh "$slot/package/milkyway_nbody.exe"; chmod +x "$slot/package/milkyway_nbody.exe"; fi
+        cat >> "$slot/knc_wrapper.cfg" <<CFG
+host=local-test
+user=test
+ssh_key=dummy-test-key
+ssh_path=$(cygpath -am "$slot/transport.exe")
+scp_path=$(cygpath -am "$slot/transport.exe")
+remote_base=$(cygpath -au "$slot/card")
+checkpoint_interval=1
+host_checkpoint_interval=1
+CFG
+    fi
     case "$scenario" in
+        periodic-lost) printf '%s\n' checkpoint_interval=1 host_checkpoint_interval=1 >> "$slot/knc_wrapper.cfg" ;;
+        slow-copy)
+            # Start with an empty local lease for the simulated SSH peer.
+            mkdir "$slot/card/task-1-1"
+            cygpath -au "$slot/card/task-1-1" > "$slot/knc_remote"
+            cp tests/wrapper_slow_copy.sh "$slot/transport.exe"
+            cp tests/wrapper_slow_copy.sh "$slot/package/milkyway_nbody.exe"
+            chmod +x "$slot/transport.exe" "$slot/package/milkyway_nbody.exe"
+            printf 'remote_base=%s\nhost_checkpoint_interval=40\n' "$(cygpath -au "$slot/card")" >> "$slot/knc_wrapper.cfg" ;;
+        setup-quit) echo checkpoint_timeout=10 >> "$slot/knc_wrapper.cfg" ;;
         cleanup-status) echo '/tmp/knc-boinc/task-1-1' > "$slot/knc_remote" ;;
         collected-cleanup)
             # The app runs through this lease, but cleanup refuses the symlink.
@@ -161,7 +190,7 @@ PY
         python tests/test_wrapper_contract.py "$slot" "$scenario"
     fi
 done
-for recovered in quit app-killed directory-lost restart-start collected-cleanup; do
+for recovered in quit app-killed directory-lost periodic-lost periodic-fail restart-start collected-cleanup; do
     if [[ -d "$run/$recovered" ]]; then
         python - "$run/normal/nbody_stderr.txt" "$run/$recovered/nbody_stderr.txt" <<'PY'
 from pathlib import Path

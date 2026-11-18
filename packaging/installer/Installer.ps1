@@ -353,6 +353,7 @@ retry_limit=3
 card_booking=1
 booking_ledger=$($settings.booking_ledger)
 checkpoint_interval=120
+host_checkpoint_interval=60
 checkpoint_timeout=60
 "@
         }

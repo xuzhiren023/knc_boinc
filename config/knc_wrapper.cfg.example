@@ -20,6 +20,8 @@ checkpoint_timeout=60
 bodies=64
 # Periodic card checkpoint cadence in seconds (task argv overrides this default).
 checkpoint_interval=120
+# Seconds between checks for a new complete checkpoint to download to the slot.
+host_checkpoint_interval=60
 # Shared turn ledger; leave enabled for real BOINC tasks.
 card_booking=1
 booking_ledger=C:/Users/xuzhi/Documents/card-coordination/jobs.jsonl
