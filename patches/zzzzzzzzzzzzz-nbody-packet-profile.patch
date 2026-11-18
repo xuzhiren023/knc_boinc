@@ -1,0 +1,34 @@
+--- a/nbody/src/nbody_walk_packet.h
++++ b/nbody/src/nbody_walk_packet.h
+@@ -55,6 +55,7 @@
+ nbPacketGravity(mwvector out[8], const NBodyCtx* ctx, const NBodyNode* q,
+                 const Body* const targets[8], unsigned count)
+ {
++    NB_WALK_ENTER;
+     NBPacketVec px, py, pz, ax = {0}, ay = {0}, az = {0};
+     NBPacketVec soft[3];
+     const NBPacketVec one = nbPacketSplat(1.0);
+@@ -88,6 +89,12 @@
+             seen |= active & self;
+             hit &= ~self;
+         }
++#if NBODY_WALK_PROFILE
++        nb_nodes += __builtin_popcount(active);
++        const unsigned interactions = __builtin_popcount(hit);
++        nb_hits += interactions;
++        if (!type) nb_cells += interactions;
++#endif
+         if (hit) {
+             NBPacketVec eps = type >= -1 && type <= 1 ? soft[type+1] : nbPacketSoftening(ctx, targets, type);
+             /* Feed inert lanes a normal denominator, including the self lane. */
+@@ -124,6 +131,10 @@
+     }
+     for (unsigned i = 0; i < count; ++i)
+         out[i] = (mwvector){ax[i], ay[i], az[i], 0.0};
++    NB_WALK_LEAVE;
++#if NBODY_WALK_PROFILE
++    nbWalkThread.bodies += count - 1;  /* NB_WALK_LEAVE counts the first lane. */
++#endif
+     return valid & ~seen;
+ }
+ #endif

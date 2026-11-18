@@ -28,6 +28,8 @@ CPPFLAGS += -DNBODY_FORCE_CHUNK=$(FORCE_CHUNK)
 endif
 # S6-01 is opt-in; enabling the card default remains the lead's call.
 VECTOR_GRAVITY ?= 0
+WALK_PACKET ?= 0
+$(OUT)/nbody/src/nbody_grav.c.o: private CPPFLAGS += -DNBODY_WALK_PACKET=$(WALK_PACKET)
 CPPFLAGS += -DNBODY_VECTOR_GRAVITY=$(VECTOR_GRAVITY)
 PHASE_TIMERS ?= 0
 STATIC_INTEGRATE ?= 0
@@ -139,7 +141,7 @@ $(addprefix $(OUT)/nbody/src/,$(addsuffix .c.o,main nbody nbody_plain nbody_grav
 vector-config-check:
 $(OUT)/.vector-gravity: vector-config-check
 	@$(TOOLCHAIN)/mkdir -p $(OUT)
-	@printf '%s\n' '$(VECTOR_GRAVITY)' > $@.tmp
+	@printf '%s\n' '$(VECTOR_GRAVITY) $(WALK_PACKET)' > $@.tmp
 	@$(TOOLCHAIN)/cmp -s $@.tmp $@ || $(TOOLCHAIN)/cp $@.tmp $@
 	@$(TOOLCHAIN)/rm -f $@.tmp
 $(OUT)/nbody/src/nbody_grav.c.o: $(OUT)/.vector-gravity

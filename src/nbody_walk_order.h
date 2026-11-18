@@ -7,7 +7,10 @@
 #if NBODY_WALK_ORDER && (NBODY_VECTOR_GRAVITY || NBODY_WALK_LAYOUT)
 #error WALK_ORDER requires scalar gravity and the original tree layout
 #endif
-#if NBODY_WALK_ORDER
+#if NBODY_WALK_PACKET && (NBODY_VECTOR_GRAVITY || NBODY_WALK_LAYOUT)
+#error WALK_PACKET requires the original threaded tree and its own gravity worker
+#endif
+#if NBODY_WALK_ORDER || NBODY_WALK_PACKET
 static int* nbWalkOrder(const NBodyCtx* ctx, const NBodyState* st)
 {
     const NBodyNode* q;

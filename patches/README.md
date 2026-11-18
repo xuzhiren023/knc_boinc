@@ -9,6 +9,8 @@ S8-09's selected build options are explicit in `config/s8-09.env`.
 
 | Patch | Class | Selector/default or purpose |
 | --- | --- | --- |
+| `zzzzzzzzzzzz-nbody-walk-packet.patch` | Performance | WALK_PACKET=0. Eight spatial targets share a threaded walk with lane-specific opening decisions and ordered forces. |
+| `zzzzzzzzzzzzz-nbody-packet-profile.patch` | Instrumentation | WALK_PROFILE charges each packet once in worker seconds and counts visits, hits and bodies per active lane. |
 | `zzzzzzzzz-nbody-generation-progress.patch` | Instrumentation | KNC_WRAPPER_FILES unset: no side files; atomic setup body counts |
 | `boinc/cygwin-win32.patch` | Correctness/portability | BOINC Cygwin/Win32 API compatibility |
 | `crlibm-config-path.patch` | Correctness/portability | Handwritten configuration include path |
