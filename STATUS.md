@@ -104,6 +104,12 @@ checkout; CLAIMED = recorded by the lead, receipts in gitignored `runs/` or `.wo
   their worktrees; or (c) Claude engineers for these tickets. GCC-KNC's engineers on this host will hit the same
   Cygwin failure. Worktrees `.work/S13-01..03` exist, empty; tickets S13-02, S13-03, S13-06, S13-07, S12-01, S11-05
   are ready to dispatch: `MODEL=gpt-6.1-sol EFFORT=high TIER=priority SLOT=n bash tools/codex_run.sh <ID>`.
+- 2026-11-18 5:25 PM ET FINAL INSTALLER READY: `dist/knc-boinc-installer-fast/` (owner to run). Card binary sha256 5b85d7ac...
+  (gcc-knc-16.2.0-4 -O3, packet walk, tree 5; code identical to the S13-14 card-validated binary), wrapper 6f03a938...
+  (S13-03 fault handling, S13-06 host checkpoints, S13-09 progress bar). Card smoke through the wrapper PASS at
+  5:07 and 5:25 PM ET (core-small likelihood exact, turn closed, remote cleaned; progress file: setup 32.3 s, steps
+  10.6 s). Packaging and installer tests pass. Projected 40k task about 57 min (87.7 this morning), not yet measured
+  on a real task.
 - 2026-11-18 3:50 PM ET OWNER: Codex quota used up; future engineer tickets run as Claude Code subagents (Agent tool, opus for
   deep tickets, sonnet for medium), same worktree and AGENTS.md rules. `tools/codex_run.sh` stays for when Codex returns.
 - 2026-11-18 3:15 PM ET SPEED WORK ON THE 40k BASELINE (card, `workunits/40k-steps`, 128 steps, 240 threads, all eight
