@@ -31,9 +31,10 @@ write (no commit, branch, add); the lead commits. End by appending the Engineer 
 TRUST="projects.\"${ROOT//\//\\}\".trust_level=\"trusted\""
 # Windows affinity is set before Codex starts; all children inherit the slot's CPUs (SLOT=0|1|2, 14 logical CPUs
 # each; CPUs 42-47 stay free for the lead and the card transfer helpers). TIER=priority is Codex's fast mode.
-# WINSANDBOX=elevated|unelevated sets Codex's Windows sandbox backend. Codex 0.170 on the workstation rejects every
-# command without one; "unelevated" cannot run Cygwin programs (bash, make, g++), so engineers need "elevated",
-# which wants a one-time admin setup by the owner (STATUS 2026-11-18).
+# WINSANDBOX sets Codex's Windows sandbox backend (default "elevated": the owner set it up on 2026-11-18; commands
+# run as the CodexSandboxOffline user, bash, make and the Cygwin compilers work, the toolchain is readable).
+# "unelevated" cannot run Cygwin programs. Model default: gpt-6.2-sol (owner 2026-11-18).
+MODEL="${MODEL:-gpt-6.2-sol}"; WINSANDBOX="${WINSANDBOX:-elevated}"
 python "$MAIN/tools/codex_affinity.py" "$CODEX" exec --json ${MODEL:+-m "$MODEL"} -C "$ROOT" --sandbox workspace-write --dangerously-bypass-hook-trust \
   -c "$TRUST" -c 'approval_policy="never"' -c "model_reasoning_effort=\"${EFFORT:-medium}\"" ${TIER:+-c "service_tier=\"$TIER\""} \
   ${WINSANDBOX:+-c "windows.sandbox=\"$WINSANDBOX\""} \

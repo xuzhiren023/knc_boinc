@@ -44,7 +44,11 @@ checkout; CLAIMED = recorded by the lead, receipts in gitignored `runs/` or `.wo
   1,678 s with the previous release; stock 1.96 on the laptop 5,859 s (12 threads, contended).
 - CLAIMED: first real MilkyWay task computed on the card through BOINC Manager and our wrapper, 2026-11-17
   22:11-22:33Z, reported with exit status 0. It ran on the wrapper before S11-03 and needed a wrapper swap (scp -T)
-  to fetch the result. Server validation pending.
+  to fetch the result.
+- PROVEN (owner's screenshot of the project results page, 2026-11-18): that task, `..._117676_0`, is "Completed and
+  validated", credit 177.68 (sent row 17 Nov 22:58:23 UTC, run time 34.82 s = last wrapper session only, CPU 0.17 s).
+  The server accepted a result from the release build (S10-10 batched vector setup). One workunit; it does not
+  replace S13-02.
 - CLAIMED: knc_wrapper passes finish, suspend/resume, quit/checkpoint/restart, abort, card-unreachable, setup
   progress and booking scenarios against a fake card through real BOINC Win32 IPC (16 scenarios, S11-03).
 
@@ -64,7 +68,6 @@ checkout; CLAIMED = recorded by the lead, receipts in gitignored `runs/` or `.wo
   word for word (S13-04, S13-05).
 - Phase split of the 1,294 s run (only the 1,673 s run has one: setup 1,319 s, force 292 s, tree 40.7 s).
 - Whether compact affinity matters through the wrapper launch (S10-11's figures equal the S10-09 unbatched run).
-- Server validation of `..._117676_0`.
 
 ## Open, unscheduled
 
@@ -175,7 +178,7 @@ checkout; CLAIMED = recorded by the lead, receipts in gitignored `runs/` or `.wo
 - 2026-11-17 FIRST REAL MILKYWAY RESULT FROM THE CARD: task de_nbody_v196_OCS_north_core_fitting_110k_bodies__data__1_
   1794499202_117676_0 ran on the card through BOINC Manager and our wrapper (release = S10-10 batched vector build),
   computation 22:11-22:33Z (~22 min), result fetched after the wrapper scp -T fix, "Computation finished" and
-  "Reporting 1 completed tasks" at 17:58:21 EST, exit status 0. Server validation pending (wingman). BOINC's job log
+  "Reporting 1 completed tasks" at 17:58:21 EST, exit status 0. Server validation: VALIDATED, credit 177.68 (owner, 2026-11-18). BOINC's job log
   shows et 34.8 s (only the last wrapper session after restarts). Card booking closed, card task dir cleaned.
   Bugs found: wrapper scp legacy download needs -T (fixed 5562e24); manual install not adopted by the installer
   (S11-04); 0% during star setup (S11-03).
