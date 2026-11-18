@@ -1,0 +1,164 @@
+--- a/nbody/src/nbody_tree.c
++++ b/nbody/src/nbody_tree.c
+@@ -29,8 +29,9 @@
+ #ifndef NBODY_TREE_VARIANT
+ #define NBODY_TREE_VARIANT 0
+ #endif
+-/* 0: upstream, 1: parallel moments, 2: fixed pool, 3: balanced pool, 4: parallel partition. */
++/* 0: upstream, 1: parallel moments, 2: fixed pool, 3: balanced pool, 4/5: parallel partition. */
+ #define NBODY_PARALLEL_TREE (NBODY_TREE_VARIANT != 0)
++#define NB_PATH_PARTITION (NBODY_TREE_VARIANT == 4 || NBODY_TREE_VARIANT == 5)
+ #define NB_TREE_DEPTH 3
+ #define NB_TREE_BUCKETS 512
+ #define NB_SLAB 128
+@@ -43,7 +44,7 @@
+     unsigned depth;
+ } NBTreeBucket;
+ 
+-#if NBODY_TREE_VARIANT == 4
++#if NB_PATH_PARTITION
+ /* Contiguous tiles permit every worker to classify a long unary path. A
+  * per-group prefix in tile order gives disjoint destinations; each tile then
+  * scatters in body order. Thus stability is independent of worker scheduling.
+@@ -71,7 +72,7 @@
+     NBTreeBucket *frontier, *top;
+     size_t topCapacity;
+     int frontierUsed, topUsed;
+-#if NBODY_TREE_VARIANT == 4
++#if NB_PATH_PARTITION
+     NBPathGroup *pathGroups, *pathNext;
+     NBPathTile* pathTiles;
+ #endif
+@@ -95,7 +96,7 @@
+     nbWalkPageFree(pool->cells); free(pool->keys); free(pool->bodies);
+     mwFreeA(pool->workers); free(pool->scratch);
+     free(pool->frontier); free(pool->top);
+-#if NBODY_TREE_VARIANT == 4
++#if NB_PATH_PARTITION
+     free(pool->pathGroups); free(pool->pathNext); free(pool->pathTiles);
+ #endif
+     mwFreeA(pool);
+@@ -134,7 +135,7 @@
+         free(p->scratch); free(p->frontier);
+         p->scratch = nbTreeAlloc(st->nbody * sizeof(*p->scratch), 0);
+         p->frontier = nbTreeAlloc((st->nbody + 1) * sizeof(*p->frontier), 0);
+-#if NBODY_TREE_VARIANT == 4
++#if NB_PATH_PARTITION
+         free(p->pathGroups); free(p->pathNext); free(p->pathTiles);
+         p->pathGroups = nbTreeAlloc((st->nbody + 1) * sizeof(*p->pathGroups), 0);
+         p->pathNext = nbTreeAlloc((st->nbody + 1) * sizeof(*p->pathNext), 0);
+@@ -824,6 +825,14 @@
+     pool->top[pool->topUsed++] = b;
+ }
+ 
++static int nbPartitionLimit(int nbody, int threads)
++{
++    /* Largest-first dispatch can use buckets as large as the mean body
++     * count per worker. Fewer small jobs also leave fewer serial parents. */
++    const int jobsPerThread = NBODY_TREE_VARIANT == 5 ? 1 : 4;
++    return MAX(2, nbody / (jobsPerThread * threads));
++}
++
+ static int nbBiggestFirst(const void* a, const void* b)
+ {
+     int na = ((const NBTreeBucket*) a)->count;
+@@ -831,13 +840,13 @@
+     return (na < nb) - (na > nb);
+ }
+ 
+-#if NBODY_TREE_VARIANT == 4
++#if NB_PATH_PARTITION
+ static void nbParallelPartition(NBodyState* st)
+ {
+     NBTreePool* pool = st->treePool;
+     NBPathGroup *groups = pool->pathGroups, *nextGroups = pool->pathNext;
+     NBPathTile* tiles = pool->pathTiles;
+-    int limit = MAX(2, st->nbody / (4 * pool->threads));
++    int limit = nbPartitionLimit(st->nbody, pool->threads);
+     int initialTiles = (st->nbody + NB_PATH_TILE - 1) / NB_PATH_TILE;
+     int active = 0, tileCount = 0, count = 0, i;
+     pool->frontierUsed = pool->topUsed = 0;
+@@ -941,17 +950,28 @@
+                 for (k = tile->first; k < tile->first + tile->count; ++k)
+                     pool->scratch[tile->next[pool->keys[k]]++] = pool->bodies[k];
+             }
++#if NBODY_TREE_VARIANT != 5
+ #ifdef _OPENMP
+             #pragma omp for schedule(static)
+ #endif
+             for (j = 0; j < tileCount; ++j)
+                 memcpy(pool->bodies + tiles[j].first, pool->scratch + tiles[j].first,
+                        tiles[j].count * sizeof(*pool->bodies));
++#endif
+ #ifdef _OPENMP
+             #pragma omp single
+ #endif
+             {
+                 int nextUsed = 0;
++#if NBODY_TREE_VARIANT == 5
++                /* Scatter is complete. Publish the new source in the same
++                 * single region that publishes the next groups. A finished
++                 * bucket keeps its pointer: later scatters touch only the
++                 * ranges still active, in either buffer. */
++                Body** previous = pool->bodies;
++                pool->bodies = pool->scratch;
++                pool->scratch = previous;
++#endif
+                 for (j = 0; j < active; ++j) {
+                     NBPathGroup* g = groups + j;
+                     NBTreeBucket b = g->bucket;
+@@ -1001,12 +1021,12 @@
+ 
+ static void nbBalancedPartition(NBodyState* st)
+ {
+-#if NBODY_TREE_VARIANT == 4
++#if NB_PATH_PARTITION
+     nbParallelPartition(st);
+ #else
+     NBTreePool* pool = st->treePool;
+     int i, count = 0;
+-    int limit = MAX(2, st->nbody / (4 * pool->threads));
++    int limit = nbPartitionLimit(st->nbody, pool->threads);
+     pool->frontierUsed = pool->topUsed = 0;
+     for (i = 0; i < st->nbody; ++i)
+         if (Mass(st->bodytab + i) != 0.0) pool->bodies[count++] = st->bodytab + i;
+@@ -1036,11 +1056,13 @@
+ static void nbBalancedThread(NBTreePool* pool)
+ {
+     int i;
++#if NBODY_TREE_VARIANT != 5
+ #ifdef _OPENMP
+     #pragma omp parallel for schedule(dynamic, 1)
+ #endif
+     for (i = 0; i < pool->frontierUsed; ++i)
+         threadTree((NBodyNode*) pool->frontier[i].cell, NULL);
++#endif
+     /* Reverse postorder: a parent supplies each top child's successor before
+      * that child is processed. No frontier interior is touched here. */
+     Next(pool->cells) = NULL;
+@@ -1054,6 +1076,17 @@
+         }
+         More(cell) = next;
+     }
++#if NBODY_TREE_VARIANT == 5
++    /* Each frontier root now has its external successor. Only its own
++     * worker writes links inside that subtree, including its final spine. */
++#ifdef _OPENMP
++    #pragma omp parallel for schedule(dynamic, 1)
++#endif
++    for (i = 0; i < pool->frontierUsed; ++i) {
++        NBodyNode* root = (NBodyNode*) pool->frontier[i].cell;
++        threadTree(root, Next(root));
++    }
++#else
+     /* Local NULL successors occur exactly on the final child's spine.
+      * Patch all of them to the external successor (not just the last body).
+      * Subp remains live until quadrupoles, so no walk or address map is needed. */
+@@ -1068,6 +1101,7 @@
+             Next(node) = next;
+         }
+     }
++#endif
+ }
+ 
+ static void nbBalancedQuads(NBTreePool* pool)

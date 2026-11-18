@@ -1,0 +1,102 @@
+--- a/nbody/src/nbody_tree.c
++++ b/nbody/src/nbody_tree.c
+@@ -1154,7 +1154,7 @@
+     }
+     fprintf(stderr, "TREE_FRONTIER step=%u threads=%d jobs=%d top=%d bodies=%d max=%d limit=%d\n",
+             st->step, pool->threads, pool->frontierUsed, pool->topUsed, sum, max,
+-            MAX(2, st->nbody / (4 * pool->threads)));
++            nbPartitionLimit(st->nbody, pool->threads));
+     /* Both fixed-D3 and adaptive-240 counts on identical bodies. Only the
+      * 12-thread proof emits model samples, so there are no timing sweeps. */
+     if (pool->threads == 12) {
+@@ -1241,9 +1241,53 @@
+     mw_fail("TREE_IDENTITY step=%u mismatch: %s\n", step, field);
+ }
+ 
++/* Optional byte-for-byte comparison across processes. All IDs refer to
++ * preorder, with n denoting NULL. More on a cell has already been checked
++ * to be i+1. Octant masks come from the tree before Quad overwrites Subp. */
++static void nbWriteProofBytes(FILE* file, const void* data, size_t bytes)
++{
++    if (fwrite(data, 1, bytes, file) != bytes) mw_fail("Cannot write tree proof");
++}
++
++static void nbDumpIdentity(const char* path, const NBodyCtx* ctx, const NBodyState* st,
++                           NBodyNode** nodes, size_t n, const uint64_t* ends,
++                           const unsigned char* shape)
++{
++    const uint64_t header[] = { st->tree.cellUsed, n };
++    size_t i;
++    FILE* file = fopen(path, "ab");
++    if (!file) mw_fail("Cannot open tree proof");
++    nbWriteProofBytes(file, header, sizeof(header));
++    nbWriteProofBytes(file, shape, st->tree.cellUsed);
++    nbWriteProofBytes(file, ends, n * sizeof(*ends));
++    for (i = 0; i < n; ++i) {
++        NBodyNode* p = nodes[i];
++        uint64_t label[] = { (uint64_t) Type(p), 0, 0 };
++        real fields[11] = { Mass(p), X(Pos(p)), Y(Pos(p)), Z(Pos(p)) };
++        size_t used;
++        if (isCell(p)) {
++            fields[4] = Rcrit2(p);
++            used = 5;
++            if (ctx->useQuad) {
++                memcpy(fields + used, &Quad(p), 6 * sizeof(real));
++                used += 6;
++            }
++        } else {
++            label[1] = (Body*) p - st->bodytab;
++            label[2] = idBody(p);
++            fields[4] = X(Vel(p)); fields[5] = Y(Vel(p)); fields[6] = Z(Vel(p));
++            used = 7;
++        }
++        nbWriteProofBytes(file, label, sizeof(label));
++        nbWriteProofBytes(file, fields, used * sizeof(real));
++    }
++    if (fclose(file)) mw_fail("Cannot close tree proof");
++}
++
+ /* Address-independent preorder IDs compare topology after Quad has
+  * overwritten Subp. Next encodes subtree boundaries; More the first child. */
+-static void nbCompareTrees(const NBodyCtx* ctx, NBodyState* st, NBodyState* serial)
++static void nbCompareTrees(const NBodyCtx* ctx, NBodyState* st, NBodyState* serial,
++                           const unsigned char* shape)
+ {
+     size_t count = st->tree.cellUsed + st->nbody, n = 0, i;
+     NBodyNode** a = mwMalloc(count * sizeof(*a));
+@@ -1275,13 +1319,17 @@
+     }
+     if (p || q) nbIdentityFail(st->step, "walk length");
+     {
++        const char* dump = getenv("NBODY_TREE_DUMP");
++        uint64_t* ends = dump && *dump ? mwMalloc(n * sizeof(*ends)) : NULL;
+         size_t* stack = mwMalloc(n * sizeof(*stack));
+         size_t depth = 0;
+         for (i = 0; i < n; ++i)
+         {
++            if (ends) ends[i] = isCell(a[i]) ? n : i + 1;
+             while (depth && Next(a[stack[depth-1]]) == a[i])
+             {
+                 if (Next(b[stack[depth-1]]) != b[i]) nbIdentityFail(st->step, "Next boundary");
++                if (ends) ends[stack[depth-1]] = i;
+                 --depth;
+             }
+             if (depth && Next(b[stack[depth-1]]) == b[i]) nbIdentityFail(st->step, "Next boundary");
+@@ -1300,6 +1348,8 @@
+             i = stack[--depth];
+             if (Next(a[i]) || Next(b[i])) nbIdentityFail(st->step, "terminal Next");
+         }
++        if (ends) nbDumpIdentity(dump, ctx, st, a, n, ends, shape);
++        free(ends);
+         free(stack);
+     }
+     fprintf(stderr, "TREE_IDENTITY step=%u cells=%u nodes=%lu PASS\n",
+@@ -1337,7 +1387,7 @@
+         if (st->tree.cellUsed != serial->tree.cellUsed ||
+             memcmp(serialShape, parallelShape, st->tree.cellUsed))
+             nbIdentityFail(st->step, "octant occupancy/shape");
+-        nbCompareTrees(ctx, st, serial);
++        nbCompareTrees(ctx, st, serial, parallelShape);
+     }
+     free(serialShape); free(parallelShape);
+     if (reference == NBODY_SUCCESS)
