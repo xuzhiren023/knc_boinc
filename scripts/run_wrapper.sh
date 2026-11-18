@@ -9,6 +9,6 @@ cd "$root"
 export PATH="/c/Users/xuzhi/Documents/gcc_knc/.work/_shared/toolchain/cygwin/bin:$PATH"
 mkdir -p build/tmp
 export TMPDIR="$root/build/tmp" TMP="$root/build/tmp" TEMP="$root/build/tmp"
-wrapper=$(cygpath -aw "$root/build/wrapper/knc_wrapper.exe")
+wrapper="$root/build/wrapper/knc_wrapper.exe"
 cd "$slot"
 exec "$wrapper" "$@"

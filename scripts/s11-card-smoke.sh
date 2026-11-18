@@ -9,7 +9,7 @@ export PATH="/c/Users/xuzhi/Documents/gcc_knc/.work/_shared/toolchain/cygwin/bin
 mkdir -p build/tmp
 export TMPDIR="$PWD/build/tmp" TMP="$PWD/build/tmp" TEMP="$PWD/build/tmp"
 export PYTHONDONTWRITEBYTECODE=1
-config=$(cygpath -am "$(realpath "$1")")
+config=$(cd "$(dirname "$1")" && pwd -W 2>/dev/null || pwd)/$(basename "$1")
 slot="$root/build/s11/card-smoke"
 if [[ -e "$slot/knc_remote" || -e "$slot/knc_turn" ]]; then
     echo 'Retained smoke lease/turn: inspect or resume with scripts/run_wrapper.sh first.' >&2

@@ -104,6 +104,19 @@ checkout; CLAIMED = recorded by the lead, receipts in gitignored `runs/` or `.wo
   their worktrees; or (c) Claude engineers for these tickets. GCC-KNC's engineers on this host will hit the same
   Cygwin failure. Worktrees `.work/S13-01..03` exist, empty; tickets S13-02, S13-03, S13-06, S13-07, S12-01, S11-05
   are ready to dispatch: `MODEL=gpt-6.1-sol EFFORT=high TIER=priority SLOT=n bash tools/codex_run.sh <ID>`.
+- 2026-11-18 08:50 CARD SMOKE PASS (S13-04 step 1): core-small through the S11-03 wrapper and the release package
+  built here, real ssh/scp and real ledger: likelihood -2357.216400957532642 (expected), turn
+  `claude-turn-knc-boinc-20261118T134922907416Z` 52 s, remote cleaned, turn closed. First run of the wrapper on main
+  against a real card. Receipt: `docs/receipts/2026-11-18-s13-04-smoke.md`. Steps 2-5 open.
+- 2026-11-18 08:50 CARD REACHABLE (supersedes the next note): the owner re-imaged the card with MPSS 3.8.6 and
+  installed our login key; GCC-KNC's lead keeps `gcc_knc/.work/_state/card/known_hosts` current (fingerprint now
+  `SHA256:S2k57LbJpG7xUzwbr0skhb/APXR3BozbKcwFPYv3SxE`, checked by keyscan). The ledger exists
+  (`Documents/card-coordination/jobs.jsonl`). `python tools/card_run --transfer ssh --threads 4 build/tmp/hello/hello.mic`
+  printed "hello from mic", exit 0, job `claude-cd3f1245...`; ssh upload 3.3 MiB/s on a 3.3 MB file. No DMA helpers on
+  this host. NEW RISK for unattended running: under 3.8.6 the card's host key changes on every card boot (GCC-KNC saw
+  it twice), so a known_hosts pinned at install time breaks the wrapper after each boot: needs a fix (persistent
+  host keys in the MPSS image, or a verified refresh). GCC-KNC libs are not on the card; each job ships its own.
+  Queue today per GCC-KNC's lead: a GCC-KNC window, then two 1-hour exclusive PhiWeather slots.
 - 2026-11-18 CARD BLOCKED: 192.168.1.100 answers ping, but ssh with the copied known_hosts
   (`gcc_knc/.work/_state/card/known_hosts`) fails: "REMOTE HOST IDENTIFICATION HAS CHANGED", new ED25519 fingerprint
   `SHA256:K5C5dPgvIMk6HiJTjxM0Pb2BkgYv6zp7pkQyn5Aj6so` (MPSS on the workstation re-created the card image, most
