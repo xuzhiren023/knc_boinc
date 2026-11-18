@@ -7,7 +7,8 @@ checkout; CLAIMED = recorded by the lead, receipts in gitignored `runs/` or `.wo
 
 - Host: the project runs on the workstation (hostname BluePower, 48 logical CPUs) since 2026-11-18. The checkout
   carries the laptop's `.git` (all `ticket/*` branches) but no `third_party/`, `build/`, `dist/`, `runs/`, `.work/`.
-  Nothing is built here yet; 6 of 35 test files run from git alone.
+  Built here 2026-11-18: release package and installer (`dist/`, check_package PASS); wrapper, packaging and
+  installer tests pass; 44 of 87 unit tests fail for missing laptop evidence (S13-01 report).
 - HOLD: no real BOINC task on this machine until the shared ledger exists and the S13-04 card smoke has passed. Do not
   install the laptop-built package here.
 - Blocking, owner: shared ledger `Documents/card-coordination/jobs.jsonl` is missing (wrapper, our card_run and
@@ -49,7 +50,7 @@ checkout; CLAIMED = recorded by the lead, receipts in gitignored `runs/` or `.wo
 
 ## Not proven yet
 
-- Anything on the workstation: build, package, installer, card reachability, a card run.
+- On the workstation: the installer on the live BOINC, card login (host key changed), a card run.
 - The wrapper on main (S11-03) against a real card and a real ledger: zero runs.
 - Card beats the best x86 build on real-task cases. docs/benchmarks.md x86 rows are "Pending"; the only laptop
   figures (4 threads, exact build) are faster than the card on core-small (28.4 vs 41.5 s) and real-steps (154.6 vs
@@ -80,6 +81,32 @@ checkout; CLAIMED = recorded by the lead, receipts in gitignored `runs/` or `.wo
 - Pilot-study report not written (ledger frozen at Sprint 8, 14 predictions unscored); sprint notes 4-11 missing.
 
 ## Lead notes
+
+- 2026-11-18 ~02:00 EST, owner (going to bed): all work by Codex engineers, proper model and effort, fast mode; goals:
+  finish N-body optimization, and a MilkyWay task uses the card automatically with no command line.
+  Dispatcher fixed for this host (npm Codex, `TIER=priority`, `SLOT=0|1|2`, 14 logical CPUs each); AGENTS.md host
+  rule raised to 14 CPUs / `make -j8`. Sources fetched (pins verified). Dispatched 01:56 EST: S13-01 (build and
+  tests, medium), S13-03 (wrapper faults, high), S13-02 (exactness, high), all gpt-6.1-sol, priority tier.
+- 2026-11-18 ENGINEERS BLOCKED (Codex 0.170 sandbox on this host). All three sessions ended in seconds with no
+  change: every shell command "rejected: blocked by policy" (sandbox backend disabled; the `projects...trust_level`
+  flag is ignored by this version). With GCC-KNC's fix (`-c windows.sandbox="unelevated"`, their commit 806c00c6)
+  commands start, but no Cygwin or MSYS program runs under the restricted token: Git Bash, the toolchain's bash,
+  make and g++ all die with "CreateFileMapping ... Win32 error 5", and a fresh Cygwin copy with "couldn't create
+  signal pipe, Win32 error 5". Our whole build is bash + Cygwin g++ + the Cygwin-hosted k1om compiler, so a sandboxed
+  engineer cannot build or test here. The lead did not run engineers with `--sandbox danger-full-access` (no
+  sandbox, `approval_policy=never`): that is the owner's decision. Way out, owner: (a) one-time admin setup of
+  Codex's elevated Windows sandbox (the laptop had it; a `codex-windows-sandbox-service` from the Store app is
+  running here, and a UAC prompt, `consent.exe`, was open at 02:10 EST, possibly from the lead's one probe of
+  `windows.sandbox="elevated"`), then add that key to `tools/codex_run.sh`; or (b) allow unsandboxed engineers in
+  their worktrees; or (c) Claude engineers for these tickets. GCC-KNC's engineers on this host will hit the same
+  Cygwin failure. Worktrees `.work/S13-01..03` exist, empty; tickets S13-02, S13-03, S13-06, S13-07, S12-01, S11-05
+  are ready to dispatch: `MODEL=gpt-6.1-sol EFFORT=high TIER=priority SLOT=n bash tools/codex_run.sh <ID>`.
+- 2026-11-18 CARD BLOCKED: 192.168.1.100 answers ping, but ssh with the copied known_hosts
+  (`gcc_knc/.work/_state/card/known_hosts`) fails: "REMOTE HOST IDENTIFICATION HAS CHANGED", new ED25519 fingerprint
+  `SHA256:K5C5dPgvIMk6HiJTjxM0Pb2BkgYv6zp7pkQyn5Aj6so` (MPSS on the workstation re-created the card image, most
+  likely). The lead does not accept a changed host key and does not write to gcc_knc: the owner (or the GCC-KNC lead)
+  confirms the key and replaces the known_hosts line; whether root's authorized_keys survived is unknown. The shared
+  ledger is still missing. No card job, smoke or A/B until both are fixed; every card number tonight is host-only.
 
 - 2026-11-18 workstation, repository evaluation (read-only, no card contact). Findings are in the sections above.
   Sprint 13 tickets written (S13-01..S13-06); lead notes added to S10-11 (never implemented: b780cef is the ticket

@@ -31,8 +31,12 @@ write (no commit, branch, add); the lead commits. End by appending the Engineer 
 TRUST="projects.\"${ROOT//\//\\}\".trust_level=\"trusted\""
 # Windows affinity is set before Codex starts; all children inherit the slot's CPUs (SLOT=0|1|2, 14 logical CPUs
 # each; CPUs 42-47 stay free for the lead and the card transfer helpers). TIER=priority is Codex's fast mode.
+# WINSANDBOX=elevated|unelevated sets Codex's Windows sandbox backend. Codex 0.170 on the workstation rejects every
+# command without one; "unelevated" cannot run Cygwin programs (bash, make, g++), so engineers need "elevated",
+# which wants a one-time admin setup by the owner (STATUS 2026-11-18).
 python "$MAIN/tools/codex_affinity.py" "$CODEX" exec --json ${MODEL:+-m "$MODEL"} -C "$ROOT" --sandbox workspace-write --dangerously-bypass-hook-trust \
   -c "$TRUST" -c 'approval_policy="never"' -c "model_reasoning_effort=\"${EFFORT:-medium}\"" ${TIER:+-c "service_tier=\"$TIER\""} \
+  ${WINSANDBOX:+-c "windows.sandbox=\"$WINSANDBOX\""} \
   -c "sandbox_workspace_write.network_access=$NET" \
   --output-last-message "$LAST" "$PROMPT" < /dev/null > "$LOG" 2>&1
 echo "done: $LAST"
