@@ -38,6 +38,7 @@ S8-09's selected build options are explicit in `config/s8-09.env`.
 | `zzzzz-nbody-walk-performance.patch` | Performance | WALK_PREFETCH=0, WALK_HOT=0, WALK_SCHEDULE=0; in-place hints, tree-time hot fields, force scheduling |
 | `zzzzzz-nbody-walk-profile.patch` | Instrumentation | WALK_PROFILE=0, WALK_PROOF=0; per-thread counters/timers and force byte proof |
 | `zzzzzzzzzz-nbody-potential-profile.patch` | Instrumentation | WALK_PROFILE=1 adds per-thread Milky Way external acceleration timing |
+| `zzzzzzzzzzz-nbody-phase-io.patch` | Instrumentation | PHASE_TIMERS records checkpoint writer calls and wall time, plus the initial gravity map included in setup |
 | `zzzzzzzz-nbody-walk-memory-proof.patch` | Instrumentation | WALK_MEMORY_PROOF=0; live body/tree mapping backing in a separate diagnostic build |
 | `zzzzzzz-nbody-walk-memory.patch` | Performance | WALK_ORDER=0, WALK_HUGEPAGES=0; exact target permutation and native tree/body backing |
 | `zzzz-nbody-walk-counters.patch` | Instrumentation | Host-only NBODY_WALK_COUNTERS=0 |
