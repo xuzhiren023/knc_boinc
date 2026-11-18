@@ -104,6 +104,8 @@ checkout; CLAIMED = recorded by the lead, receipts in gitignored `runs/` or `.wo
   their worktrees; or (c) Claude engineers for these tickets. GCC-KNC's engineers on this host will hit the same
   Cygwin failure. Worktrees `.work/S13-01..03` exist, empty; tickets S13-02, S13-03, S13-06, S13-07, S12-01, S11-05
   are ready to dispatch: `MODEL=gpt-6.1-sol EFFORT=high TIER=priority SLOT=n bash tools/codex_run.sh <ID>`.
+- 2026-11-18 3:50 PM ET OWNER: Codex quota used up; future engineer tickets run as Claude Code subagents (Agent tool, opus for
+  deep tickets, sonnet for medium), same worktree and AGENTS.md rules. `tools/codex_run.sh` stays for when Codex returns.
 - 2026-11-18 3:15 PM ET SPEED WORK ON THE 40k BASELINE (card, `workunits/40k-steps`, 128 steps, 240 threads, all eight
   likelihoods exact in every run): step phase 13.55 s (release) -> 10.73 s packet walk (S13-11, owner "New walk is
   go": in release.env) -> 9.17 s + TREE_VARIANT=5 (S13-12, merged off, owner to decide); refreshed GCC-KNC prefix
