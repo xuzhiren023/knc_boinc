@@ -58,6 +58,12 @@ int main(int argc, char** argv) {
         snprintf(aid.shmem_seg_name, sizeof(aid.shmem_seg_name), "boinc_%d", i);
         aid.major_version=8; aid.minor_version=2; aid.release=8;
         aid.client_pid=GetCurrentProcessId(); aid.slot=731;
+        if (argc==4 && strcmp(argv[3],"e2e-card")) {
+            std::filesystem::create_directory("project");
+            auto project=std::filesystem::absolute("project").string();
+            require(project.size()<sizeof(aid.project_dir),"project path too long");
+            strcpy(aid.project_dir,project.c_str());
+        }
         aid.checkpoint_period=1; aid.fraction_done_start=0; aid.fraction_done_end=1;
         FILE* f=fopen(INIT_DATA_FILE, "w");
         require(f, "init_data.xml");
@@ -66,7 +72,7 @@ int main(int argc, char** argv) {
         char command[4096];
         if (argc==4) {
             const char* task=getenv("KNC_TASK_ARGS");
-            if (!strcmp(argv[3], "e2e-card") || !strcmp(argv[3], "scp-options"))
+            if (!strcmp(argv[3], "e2e-card") || !strcmp(argv[3], "scp-options") || !strcmp(argv[3], "cleanup-status"))
                 snprintf(command,sizeof(command),"\"%s\" %s",argv[1],task?task:"");
             else {
                 const char* fake=getenv("KNC_FAKE_CARD"); require(fake,"KNC_FAKE_CARD missing");

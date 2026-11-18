@@ -22,7 +22,7 @@ No card connection or card execution is performed during the acceptance test.
 Copy `config/knc_wrapper.cfg.example` to `knc_wrapper.cfg`. The slot's config
 wins; otherwise the wrapper looks beside its executable. Files contain one
 `key=value` per line; blank lines and lines beginning with `#` are ignored.
-Unknown keys and invalid ranges fail the task with a diagnostic.
+Unknown keys and invalid values postpone the task and raise a BOINC notice naming the config problem.
 
 | Key | Default / meaning |
 | --- | --- |
@@ -36,6 +36,7 @@ Unknown keys and invalid ranges fail the task with a diagnostic.
 | `poll_interval` | 10 seconds; minimum 0.05 seconds |
 | `connect_timeout` | 10 seconds; SSH connect limit, 1â€“600 |
 | `retry_limit` | 3 retries after the first attempt, 0â€“100 |
+| `app_restart_limit` | 3 card app restarts per task, range 0–100. Set to 0 to report the first app failure. |
 | `checkpoint_timeout` | 60 seconds to acknowledge a checkpoint request |
 | `bodies` | 64; legacy zero-argument sample's final argument |
 
@@ -105,8 +106,9 @@ Each task stages the executable and package `.so*` files and inputs in a unique
 `task-PID-TIMESTAMP` directory under `remote_base`. The slot's `knc_remote`
 lease remembers it across temporary exits. A subsequent wrapper reattaches
 rather than launching a second card process. An atomic remote `started`
-directory makes uncertain launch retries idempotent. A launch that fails
-between this guard and PID creation fails visibly; it is not blindly relaunched.
+directory makes uncertain launch retries idempotent. If a saved lease points to a missing directory,
+the wrapper recreates it after admission and stages the package, inputs and host
+checkpoint when present.
 
 The detached `nohup sh run.sh` supervisor writes the app's PID to `pid`, captures
 stdout and stderr, waits for the app and atomically publishes its `exit` code.
@@ -128,8 +130,12 @@ Failures returning outputs retain the lease for a later transfer retry.
 
 If computation completes while quit is being handled, completion wins and
 outputs are retrieved. A checkpoint timeout retains the lease and requests a
-temporary exit rather than claiming a checkpoint was saved. App failures are
-returned to BOINC after logs are copied. `knc_wrapper.log` records control,
+temporary exit rather than claiming a checkpoint was saved. On a nonzero app exit, or a PID that
+disappears without an exit file beyond the supervisor grace period, the wrapper resets the private task directory and starts
+again. It uses the saved host checkpoint or the original task inputs. The slot's
+`knc_restarts` records the budget before each reset, so a wrapper restart,
+transport outage or interrupted restage preserves the count. Exhausting the
+budget reports the app failure to BOINC. `knc_wrapper.log` records control,
 checkpoint, retry and cleanup events; it contains no private key material.
 
 ## D6 app protocol
@@ -257,6 +263,55 @@ mandatory: `dma_stop_latch` defaults to
 blocks initial staging, launch and resume, even with booking disabled. The
 wrapper never removes it. Path overrides support isolated fake-card acceptance;
 production configurations should use the shared paths.
+
+A fresh slot waits in the wrapper while the DMA latch is held or a foreign
+turn has priority. The wrapper logs the reason when the wait begins and shows
+it in the live graphics status. A quit closes the idle turn. Suspend defers
+admission and abort ends the task. The same admission check precedes orphan
+cleanup, staging, in-loop restarts and resume.
+
+An existing but unusable ledger starts a separate timer. The log identifies
+the ledger and, for malformed JSON, its line number. If the fault persists for
+`ledger_fault_timeout` seconds (default 600), the wrapper saves the available
+card checkpoint, cleans its lease and requests a 3600-second BOINC postponement
+with a notice. A missing ledger or invalid configuration gets the same delay
+immediately. A latch or foreign turn can wait indefinitely. BOINC's app API
+delivers Manager notices on exit. During a wait the notice appears in the
+graphics window. Setup-fault graphics status lasts about one second before
+exit. BOINC 8.2.8 aborts on the 101st temporary or premature exit since
+checkpoint progress.
+
+Before launch, the wrapper publishes `knc_remote` in the slot and a matching
+`knc_orphan-task-PID-TIMESTAMP` record in the project directory. The record
+identifies the owning slot, card directory, account, ledger and current turn.
+A sibling leaves the record alone while the slot holds the matching lease,
+including during transport backoff. After BOINC empties or reuses the slot,
+an admitted wrapper renames the record to claim it, verifies the process
+identity, cleans the card directory and closes the turn. A project lock
+prevents competing cleaners and allows a later start to recover an interrupted
+claim. An offline abort is acknowledged with status 202. A slot marker also
+preserves that disposition if BOINC restarts the same slot.
+
+A cleanup failure keeps its attempt count in the record. On the third failure
+the wrapper renames the record with an `.aside-` suffix and reports its path.
+An uncertain process and turn remain identified there for operator inspection.
+A legacy orphan without a verifiable owner is also set aside. Turn-close
+appends on leave are retried for 30 seconds. If the ledger remains unwritable,
+the project record carries the outstanding turn ID for a later start.
+
+**Operational limits**
+
+- Recovery from a lost card directory runs at the next wrapper start. A
+  surviving process may continue until then.
+- The unpublished-PID and deleted-directory cleanup checks process working
+  directories in one pass over `/proc`. A process forked during that scan can
+  escape it.
+- The installer probes the ledger as the installer user. The BOINC service
+  account needs its own append permission.
+- A quit during body generation can arrive before the supervisor publishes
+  the PID or before the app services checkpoint requests. If the PID appears
+  but checkpointing times out, the generation process can continue on the card
+  under its retained lease.
 
 The lead-only smoke command is:
 

@@ -2,20 +2,25 @@
 # Task contracts and five control flows through the S2-01 shared-memory client.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export OMP_NUM_THREADS=4
+export OMP_NUM_THREADS=8
 export PATH="/c/Users/xuzhi/Documents/gcc_knc/.work/_shared/toolchain/cygwin/bin:$PATH"
 mkdir -p build/tmp
 export TMPDIR="$PWD/build/tmp" TMP="$PWD/build/tmp" TEMP="$PWD/build/tmp"
 x86_out=${X86_OUT:-build/x86}
-make -C mk -j2 knc-wrapper boinc-api-test graphics
-make -C mk -j2 OUT="../$x86_out" x86
+make -C mk -j8 knc-wrapper boinc-api-test graphics
+make -C mk -j8 OUT="../$x86_out" x86
 wrapper=$(cygpath -aw build/wrapper/knc_wrapper.exe)
 client=$(cygpath -am build/boinc/boinc_fake_client.exe)
 run=$(mktemp -d build/wrapper/test.XXXXXX)
 scenarios=("$@")
 if [[ ${#scenarios[@]} == 0 ]]; then
-    scenarios=(forum-contract sample-contract normal suspend quit abort unreachable graphics graphics-launch setup-progress checkpoint-config booking booking-disabled booking-requeue booking-quit scp-options)
+    scenarios=(forum-contract sample-contract normal suspend quit abort unreachable graphics graphics-launch setup-progress checkpoint-config booking booking-disabled booking-requeue booking-quit scp-options cleanup-status app-killed restart-limit directory-lost ledger-missing latch-present bad-config abort-offline abort-same backoff-orphan orphan-invalid midrun-latch quit-dead quit-no-pid suspended-restart ledger-timeout admission-quit sibling-backoff killed-owner refused-cleanup restart-start orphan-offline collected-cleanup)
 fi
+# Targeted recovery tests need an uninterrupted reference too.
+case " ${scenarios[*]} " in
+    *" quit "*|*" app-killed "*|*" directory-lost "*|*" restart-start "*|*" collected-cleanup "*)
+        [[ " ${scenarios[*]} " == *" normal "* ]] || scenarios=(normal "${scenarios[@]}") ;;
+esac
 for scenario in "${scenarios[@]}"; do
     slot="$run/$scenario"
     mkdir -p "$slot/card" "$slot/package"
@@ -52,7 +57,7 @@ CFG
         fi
     fi
     if [[ "$scenario" == booking-disabled ]]; then touch "$slot/card/.dma-stop"; fi
-    if [[ "$scenario" == scp-options ]]; then
+    if [[ "$scenario" == scp-options || "$scenario" == cleanup-status ]]; then
         cp tests/wrapper_transport_stub.sh "$slot/transport.exe"
         chmod +x "$slot/transport.exe"
         cat >> "$slot/knc_wrapper.cfg" <<CFG
@@ -64,6 +69,41 @@ scp_path=$(cygpath -am "$slot/transport.exe")
 retry_limit=0
 CFG
     fi
+    case "$scenario" in
+        cleanup-status) echo '/tmp/knc-boinc/task-1-1' > "$slot/knc_remote" ;;
+        collected-cleanup)
+            # The app runs through this lease, but cleanup refuses the symlink.
+            mkdir "$slot/science-dir"
+            ln -s "$(cygpath -au "$slot/science-dir")" "$slot/card/task-1-1"
+            cygpath -au "$slot/card/task-1-1" > "$slot/knc_remote" ;;
+        orphan-invalid)
+            mkdir -p "$slot/project" "$slot/card/task-1-1/started"
+            echo 'booking_ledger=jobs.jsonl' >> "$slot/knc_wrapper.cfg"
+            for n in 1 2; do
+                account=@
+                [[ $n == 1 ]] || account=other@card
+                printf '%s\n' "$(cygpath -au "$slot/card")/task-1-$n" "$account" '' "$(cygpath -au "$slot/jobs.jsonl")" > "$slot/project/knc_orphan-task-1-$n"
+                if [[ $n == 2 ]]; then
+                    printf '%s\n' "$(cygpath -au "$slot")/empty-slot" active 0 >> "$slot/project/knc_orphan-task-1-$n"
+                fi
+            done ;;
+        ledger-timeout|admission-quit|sibling-backoff|killed-owner|orphan-offline|refused-cleanup|abort-offline|abort-same|backoff-orphan|quit-dead|quit-no-pid|suspended-restart|midrun-latch)
+            if [[ "$scenario" == refused-cleanup ]]; then echo app_restart_limit=0 >> "$slot/knc_wrapper.cfg"; fi
+            if [[ "$scenario" == ledger-timeout ]]; then echo ledger_fault_timeout=2 >> "$slot/knc_wrapper.cfg"; fi
+            if [[ "$scenario" == ledger-timeout || "$scenario" == admission-quit ]]; then echo checkpoint_interval=1 >> "$slot/knc_wrapper.cfg"; fi
+            if [[ "$scenario" == quit-* ]]; then echo 'poll_interval=8' >> "$slot/knc_wrapper.cfg"; fi
+            if [[ "$scenario" == suspended-restart ]]; then echo 'booking_suspend_timeout=1' >> "$slot/knc_wrapper.cfg"; fi
+            touch "$slot/jobs.jsonl"
+            printf '%s\n' 'card_booking=1' 'booking_ledger=jobs.jsonl' >> "$slot/knc_wrapper.cfg" ;;
+        ledger-missing)
+            printf '%s\n' 'card_booking=1' 'booking_ledger=missing/jobs.jsonl' >> "$slot/knc_wrapper.cfg" ;;
+        latch-present)
+            touch "$slot/card/.dma-stop" "$slot/jobs.jsonl"
+            printf '%s
+' card_booking=1 booking_ledger=jobs.jsonl >> "$slot/knc_wrapper.cfg" ;;
+        bad-config) echo 'poll_interval=mistyped' >> "$slot/knc_wrapper.cfg" ;;
+        restart-limit) echo 'app_restart_limit=1' >> "$slot/knc_wrapper.cfg" ;;
+    esac
     if [[ "$scenario" == unreachable ]]; then touch "$slot/card/.unreachable"; fi
     export KNC_FAKE_CARD=$(cygpath -am "$slot/card")
     export KNC_GRAPHICS_EXE=$(cygpath -aw build/graphics/knc_nbody_graphics.exe)
@@ -111,7 +151,7 @@ PY
         test -f "$slot/scp-options-ok"
         printf 'PASS wrapper scp-options: real transport arguments contain -O -T (local stubs only)\n'
     fi
-    if [[ "$scenario" == booking || "$scenario" == booking-requeue || "$scenario" == booking-quit ]]; then
+    if [[ "$scenario" == booking || "$scenario" == booking-requeue || "$scenario" == booking-quit || -f "$slot/jobs.jsonl" ]]; then
         python tests/wrapper_booking_fixture.py "$slot" check
     fi
     if [[ "$scenario" == graphics-launch ]]; then
@@ -121,7 +161,18 @@ PY
         python tests/test_wrapper_contract.py "$slot" "$scenario"
     fi
 done
-if [[ -f "$run/normal/nbody_stderr.txt" && -f "$run/quit/nbody_stderr.txt" ]]; then
-    python scripts/compare.py "$run/normal/nbody_stderr.txt" "$run/quit/nbody_stderr.txt"
-fi
+for recovered in quit app-killed directory-lost restart-start collected-cleanup; do
+    if [[ -d "$run/$recovered" ]]; then
+        python - "$run/normal/nbody_stderr.txt" "$run/$recovered/nbody_stderr.txt" <<'PY'
+from pathlib import Path
+import sys
+from scripts.compare import load_run
+
+normal, recovered = map(Path, sys.argv[1:])
+expected = load_run(normal)
+assert expected == load_run(recovered), f"{recovered}: recovered science output differs"
+print(f"PASS {recovered.parent.name}: likelihood {expected[0]}, {len(expected[1])} histogram rows and metadata equal uninterrupted output")
+PY
+    fi
+done
 printf 'PASS wrapper acceptance; logs: %s\n' "$run"

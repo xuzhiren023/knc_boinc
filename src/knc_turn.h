@@ -87,36 +87,71 @@ class Turn {
     const Config c;
     std::string id;
     double queued=0;
-    std::string row(const std::string& event,double now,const std::string& outcome="") const {
-        return "{\"agent\":\"claude\",\"project\":\"knc-boinc\",\"cores\":[],\"timingValid\":true,\"purpose\":\"BOINC task\",\"jobId\":\""+id+
+    std::string row(const std::string& event,double now,const std::string& outcome="",const std::string& other_id="") const {
+        return "{\"agent\":\"claude\",\"project\":\"knc-boinc\",\"cores\":[],\"timingValid\":true,\"purpose\":\"BOINC task\",\"jobId\":\""+(other_id.empty()?id:other_id)+
             "\",\"event\":\""+event+"\",\""+(event=="queued"?"queuedTime":"endTime")+"\":\""+turn_stamp(now)+"\""+
             (outcome.empty()?"":",\"outcome\":\""+outcome+"\"")+"}\n";
     }
+    [[noreturn]] void ledger_fault(const std::string& detail) const {
+        auto message="booking_ledger "+c.ledger.string()+": "+detail;
+        std::error_code ec;
+        if (!fs::exists(c.ledger,ec) && !ec) throw SetupFault(message);
+        throw AdmissionWait(message);
+    }
     void append(const std::string& data){
         // Existing ledger only; publish requeue's two rows in one append syscall.
-        int fd=open(c.ledger.c_str(),O_WRONLY|O_APPEND);if(fd<0)throw Unreachable("cannot append booking ledger");
+        int fd=open(c.ledger.c_str(),O_WRONLY|O_APPEND);if(fd<0)ledger_fault("cannot append");
         ssize_t n=::write(fd,data.data(),data.size());int rc=close(fd);
-        if(n!=ssize_t(data.size())||rc)throw Unreachable("booking ledger append failed");
+        if(n!=ssize_t(data.size())||rc)ledger_fault("append failed");
     }
     using Rows=std::map<std::string,std::map<std::string,std::string>>;
     Rows active(){
-        std::ifstream f(c.ledger);if(!f)throw Unreachable("cannot read booking ledger");
+        std::ifstream f(c.ledger);if(!f)ledger_fault("cannot read");
         Rows rows;std::string line;
+        unsigned line_number=0;
         while(std::getline(f,line)){
-            if(trim(line).empty())continue;auto r=TurnJSON(line).row();
+            ++line_number;
+            auto location=[&]{return "row "+std::to_string(line_number)+": ";};
+            if(trim(line).empty())continue;std::map<std::string,std::string> r;
+            try { r=TurnJSON(line).row(); } catch(const std::runtime_error& e) {ledger_fault(location()+e.what());}
             auto key=r.count("jobId")?r["jobId"]:r["job_id"];
-            if(key.empty()||key[0]!='"')throw std::runtime_error("ledger row missing jobId");
+            if(key.empty()||key[0]!='"')ledger_fault(location()+"missing jobId");
             if(r["event"]=="\"start"||r["event"]=="\"queued")rows[key.substr(1)]=r;
             else if(r["event"]=="\"finish"||r["event"]=="\"end"||r["event"]=="\"superseded")rows.erase(key.substr(1));
         }
-        if(!f.eof())throw Unreachable("booking ledger read failed");return rows;
+        if(!f.eof())ledger_fault("read failed");return rows;
     }
 public:
     bool retain=false;
     explicit Turn(const Config& config):c(config){if(c.booking)id=trim(read("knc_turn"));}
-    ~Turn(){if(!retain)try{finish("wrapper-exit");}catch(const std::exception& e){log(e.what());}}
+    std::function<void()> changed;
+    void restore(const std::string& saved) {
+        if(id.empty() && !saved.empty()){
+            replace_file("knc_turn",saved+"\n");
+            id=saved;
+        }
+    }
+    void detach() {
+        id.clear();
+        queued=0;
+        fs::remove("knc_turn");
+    }
     void finish(const std::string& outcome){
-        if(id.empty())return;append(row("finish",turn_now(),outcome));id.clear();queued=0;fs::remove("knc_turn");log("turn closed: "+outcome);
+        if(id.empty()) return;
+        append(row("finish",turn_now(),outcome));
+        detach();
+        if(changed) changed();
+        log("turn closed: "+outcome);
+    }
+    const std::string& saved_id() const {return id;}
+    static bool valid_id(const std::string& value) {
+        return value.rfind("claude-turn-knc-boinc-",0)==0 &&
+            value.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-")==value.npos;
+    }
+    void close_orphan(const std::string& orphan_id) {
+        if (orphan_id.empty()) return;
+        if (id==orphan_id) {finish("orphan-cleaned"); return;}
+        if (active().count(orphan_id)) append(row("finish",turn_now(),"orphan-cleaned",orphan_id));
     }
     bool renewal_due() const {return c.booking && !id.empty() && turn_now()-queued>=9000;}
     bool ready(){
@@ -125,11 +160,11 @@ public:
         auto rows=active();double now=turn_now();
         if(!id.empty()){
             auto it=rows.find(id);
-            if(it==rows.end()){id.clear();queued=0;fs::remove("knc_turn");}
+            if(it==rows.end()){id.clear();queued=0;fs::remove("knc_turn");if(changed)changed();}
             else {
                 auto& r=it->second;
                 if(r["project"]!="\"knc-boinc"||r["event"]!="\"queued"||r["timingValid"]!="true"||id.rfind("claude-turn-knc-boinc-",0)!=0)
-                    throw std::runtime_error("saved turn is not an open knc-boinc queue");
+                    ledger_fault("knc_turn "+id+" is not an open knc-boinc queue");
                 queued=turn_time(r["queuedTime"]);
             }
         }
@@ -137,8 +172,11 @@ public:
             std::string data;if(!id.empty())data=row("superseded",now,"requeued");
             auto stamp=turn_stamp(now);stamp.erase(std::remove_if(stamp.begin(),stamp.end(),[](char c){return c=='-'||c==':'||c=='.';}),stamp.end());
             stamp=stamp.substr(0,stamp.find('+'))+"Z";
-            id="claude-turn-knc-boinc-"+stamp;queued=now;
-            data+=row("queued",now);append(data);write("knc_turn",id+"\n");log("turn queued: "+id);
+            auto next="claude-turn-knc-boinc-"+stamp;
+            data+=row("queued",now,"",next);append(data);id=next;queued=now;
+            replace_file("knc_turn",id+"\n");
+            if(changed)changed();
+            log("turn queued: "+id);
             rows=active();
         }
         if(fs::exists(c.latch))return false;

@@ -49,6 +49,18 @@ foreach ($n in $names) {
 }
 Put (Join-Path $Package 'app_info.xml') (($xml + '</app_version></app_info>') -replace '><', ">`n<")
 try {
+    $ledgerFolder = Join-Path $Root 'card-coordination'
+    Refuses Install ([regex]::Escape($ledgerFolder))
+    Assert (-not (Test-Path (Join-Path $Root 'events.log'))) 'Ledger preflight stopped the client'
+    [IO.Directory]::CreateDirectory($ledgerFolder) | Out-Null
+    $ledger = Join-Path $ledgerFolder 'jobs.jsonl'
+    Refuses Install ([regex]::Escape($ledger))
+    Put $ledger 'existing ledger'
+    $lock = [IO.File]::Open($ledger, 'Open', 'Read', 'Read')
+    try { Refuses Install ([regex]::Escape($ledger)) } finally { $lock.Dispose() }
+    Assert ([IO.File]::ReadAllText($ledger) -ceq 'existing ledger') 'Ledger preflight changed file'
+    Assert (-not (Test-Path (Join-Path $Root 'events.log'))) 'Ledger file preflight stopped the client'
+    Write-Output 'PASS ledger preflight rejects missing and write-locked files'
     foreach ($manifest in @('app_info.xml','app_config.xml')) {
         Put (Join-Path $Project $manifest) '<foreign/>'
         Refuses Install 'foreign'
@@ -120,6 +132,10 @@ try {
     Assert (Test-Path (Join-Path $Project '.knc-boinc-install.json')) 'No ownership marker'
     Assert ((Get-Content -Raw (Join-Path $Project 'app_config.xml')) -match '<project_max_concurrent>1') 'Concurrency absent'
     Assert ((Get-Content -Raw (Join-Path $Project 'knc_wrapper.cfg')) -match 'known_hosts=') 'No pinned host identity'
+    $written = Get-Content (Join-Path $Project 'knc_wrapper.cfg')
+    foreach ($setting in @('card_booking=1',('booking_ledger=' + (Join-Path $ledgerFolder 'jobs.jsonl')),'checkpoint_interval=120')) {
+        Assert ($written -contains $setting) "Missing installed setting $setting"
+    }
     $backup = (Get-Content -Raw (Join-Path $Root 'last-result.json') | ConvertFrom-Json).Backup
     Assert ((Snapshot (Join-Path $backup 'data')) -ceq $stock) 'Backup differs from full original tree'
     $edited = (Get-Content -Raw (Join-Path $Project 'knc_wrapper.cfg')) -replace 'host=fake-card', 'host=owner-card'
