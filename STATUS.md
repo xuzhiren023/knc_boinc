@@ -1,56 +1,91 @@
 # Status
 
-Lead-maintained. Last update: 2026-11-16 EST.
+Lead-maintained. Last update: 2026-11-18 EST (workstation). Evidence marks: PROVEN = can be re-checked from this
+checkout; CLAIMED = recorded by the lead, receipts in gitignored `runs/` or `.work/` on the laptop.
+
+## Now
+
+- Host: the project runs on the workstation (hostname BluePower, 48 logical CPUs) since 2026-11-18. The checkout
+  carries the laptop's `.git` (all `ticket/*` branches) but no `third_party/`, `build/`, `dist/`, `runs/`, `.work/`.
+  Nothing is built here yet; 6 of 35 test files run from git alone.
+- HOLD: no real BOINC task on this machine until the shared ledger exists and the S13-04 card smoke has passed. Do not
+  install the laptop-built package here.
+- Blocking, owner: shared ledger `Documents/card-coordination/jobs.jsonl` is missing (wrapper, our card_run and
+  GCC-KNC's card config all point at it); card reachability and host key from this machine not checked; OK to run
+  `scripts/fetch.sh`; engineer core cap for 48 threads; which release profile may return results (S13-02).
+- Sprint 13 "workstation bring-up" is the current sprint (docs/PLAN.md). Sprint 12 stretch items wait behind it.
 
 | Sprint | State |
 |---|---|
-| 1 | Card run done 2026-11-16 (docs/sprints/sprint-1.md); S1-06/S1-07 merged, chunk scaling waits for knc-twin S14-37 |
-| 2 | S2-01..S2-04 merged |
-| 3 | S3-01, S3-02 merged |
-| 5 | S5-01 merged (twin cannot rank gravity flags: -O2 = -O2 -funroll-loops code, -O3 inlines; card A/B script ready); S5-02 merged (card force chunk 4, 26 x86 runs bit-identical; card before/after pending) |
-| 6 | S6-03 merged: full vector gravity walk (opt-in, off by default), x86 bit-identical, twin functional ok on 4 groups (~272-293k predicted cycles/body, lanes 79-94% busy); scalar twin comparison waits for S14-37 |
-| 7 | S7-01 merged: pinned to N-body 1.96 (server's standard app); new x86 refs (small -448.32648945358238, large -4980.4452402155885); waiting for the owner's captured task (S7-02) |
-| 4 | S4-01 merged (end-to-end script, not yet run on the card); S4-02 guide merged as a draft, final pass after the card run |
+| 1 | Done. Card matches x86 bit for bit (1.97 pin at the time; redone on 1.96 in Sprint 7). docs/sprints/sprint-1.md |
+| 2 | Done. S2-01..S2-04 merged: BOINC API under Cygwin, knc_wrapper with fake card, package layout |
+| 3 | Done. S3-01, S3-02 merged: card snapshots, knc_nbody_graphics (offline demo snapshots) |
+| 4 | Scripts and guide merged (S4-01..S4-03). TRY-IT never followed word for word (S13-05) |
+| 5 | Done. S5-01 twin flag ranking (no winner); S5-02 force chunk 4 |
+| 6 | Done. S6-03 vector gravity walk, bit-identical, ~2% on the card: off in the release |
+| 7 | Done. Re-pin to 1.96 (S7-01); real task contract, stock comparison on 117676 (S7-02) |
+| 8 | Closed. Merged: S8-01, S8-03, S8-06, S8-09 (carries S8-07 pool tree, S8-08 walk layout). Negative or stopped: S8-02 (5x slower), S8-04 (twin unsupported), S8-05 (superseded), S8-10 (stopped by the owner). Reports of S8-05/07/08 live only on unmerged local branches |
+| 9 | Closed. S9-01 PGO (-4% setup), S9-02 own card_run, S9-04/S9-06 tree (large 30.9 -> 15.9 s), S9-05 derivative reuse. S9-03 blocked (twin `--block`), unmerged |
+| 10 | Closed except S10-11. S10-01..S10-10 merged; release = S10-10 batched vector star setup. S10-06 x86 references never measured. S10-11 (affinity) not implemented, gated on the S13-04 A/B |
+| 11 | Open. S11-01..S11-04 merged (graphics via BOINC, installer, setup progress / 120 s checkpoint / booking, adoption). S11-03 has offline proof only. S11-05 not started. Owner end-to-end check not done |
+| 12 | Postponed behind Sprint 13. S12-01 backlog; S12-02 blocked on GCC-KNC M6, deferred by the owner |
+| 13 | Tickets written 2026-11-18: S13-01..S13-06, plus S11-05 and S10-11 carried over |
 
 ## Proven
 
-- MilkyWay N-body 1.97 (pinned `d78c48fc`) builds standalone for x86 (Cygwin) and for the card (GCC-KNC, K1OM,
-  knc_lint pass), both with crlibm (upstream default); card startup sets x87 53-bit precision (disassembly).
-- x86 references (crlibm): small -438.534790192227661, medium -450.772121584039894, large (20k bodies, 0.05 Gyr)
-  -4894.200373110274995; 1 vs 4/12 OpenMP threads identical.
-- BOINC 8.2.8 app API built with Cygwin g++ on the Win32 paths passes an offline fake-client protocol test
-  (progress, checkpoint, suspend/resume/quit, graphics shmem, standalone).
-
-- knc_wrapper (S2-02) passes normal finish, suspend/resume, quit/checkpoint/restart, abort and card-unreachable flows
-  through real BOINC Win32 IPC with a fake card running the x86 app; restarted output equals uninterrupted.
-- knc-twin 0.4.0 (S1-05): fildl repro +0.0 and all 16 crlibm log_rn cases match x86 bits, so the S1-03 mismatch was
-  a twin defect, not GCC-KNC wrong code. Gravity functional ok with the region cut before the never-taken cold error
-  branch (until gcc-knc S14-20). Gravity timing: simulate 33,622 cycles/call (unvalidated estimate). The bounds
-  critical-path term (43,656) charges every first touch full cold latency, so it is a cold-start scenario, not a
-  floor; the real bound term is memory_concurrency 5,658 (knc-twin session, fix as gcc-knc S14-27 after S14-20).
-
-- Card (7120, 240 threads) gives likelihoods bit-identical to x86 on small, medium and large (card run 2026-11-16);
-  crlibm 6,272/6,272 probe rows bit-identical. Card wall: small 336 s, medium 1,225 s, large 61 s (app's 128-body
-  OpenMP chunk limits small/medium to 1/8 busy threads).
-- S1-07: the 1-ULP twin gravity mismatch is a knc-twin x87 double-rounding defect (gcc-knc S14-37); native x87
-  PC=53 matches SSE bit for bit.
+- PROVEN (tracked): pins MilkyWay N-body 1.96 `1e640779`, BOINC 8.2.8; x86 references for 1.96 in
+  `tests/references/nbody-1.96.json` (small -448.32648945358238, large -4980.4452402155885); knc-twin evidence under
+  `twin/`; knc-twin 0.4.0 matches x86 bits on the fildl repro and all 16 crlibm log_rn cases.
+- CLAIMED (laptop receipts): card (7120, 240 threads) likelihoods bit-identical to x86 on small, medium, large,
+  core-small, real-steps and the full real workunit 117676 (-92.418153851030638, all 8 tags equal to the stock 1.96
+  app).
+- CLAIMED: full 117676 on the card 1,294 s with the current release (2026-11-17, includes staging); 1,673 s and
+  1,678 s with the previous release; stock 1.96 on the laptop 5,859 s (12 threads, contended).
+- CLAIMED: first real MilkyWay task computed on the card through BOINC Manager and our wrapper, 2026-11-17
+  22:11-22:33Z, reported with exit status 0. It ran on the wrapper before S11-03 and needed a wrapper swap (scp -T)
+  to fetch the result. Server validation pending.
+- CLAIMED: knc_wrapper passes finish, suspend/resume, quit/checkpoint/restart, abort, card-unreachable, setup
+  progress and booking scenarios against a fake card through real BOINC Win32 IPC (16 scenarios, S11-03).
 
 ## Not proven yet
 
-- Next card turn batch (about 40 min): from .work/S6-03 `scripts/vector-card-commands.sh` = medium and large at 240,
-  card-off (scalar, chunk 4: S5-02 after) and card-on (vector, S6-03), then `scripts/check_vector_card.py`
-  (bit-exact vs x86); then from .work/S4-03 `scripts/e2e_card.sh --case large --threads 240 --in-granted-turn`.
-  Baseline (chunk 128, scalar) is the Sprint 1 run: medium 1,225 s, large 61 s.
+- Anything on the workstation: build, package, installer, card reachability, a card run.
+- The wrapper on main (S11-03) against a real card and a real ledger: zero runs.
+- Card beats the best x86 build on real-task cases. docs/benchmarks.md x86 rows are "Pending"; the only laptop
+  figures (4 threads, exact build) are faster than the card on core-small (28.4 vs 41.5 s) and real-steps (154.6 vs
+  181.9 s). All x86 baselines must be re-measured on this host, with an x86 option set of its own
+  (`scripts/run-real-benchmarks.sh` builds x86 from the card's release.env).
+- Exactness of the release beyond one workunit family: `config/release.env` says "measured, not proven" (S13-02).
+- Unattended running: card app death gives a computation error; a lost card directory or a missing ledger gives an
+  endless 60 s temporary-exit loop (S13-03); the 120 s card checkpoint reaches the host only on quit, and star setup
+  has no checkpoint (S13-06).
+- Suspend/resume and checkpoint/restart on the real card; live card graphics on the real client; TRY-IT followed
+  word for word (S13-04, S13-05).
+- Phase split of the 1,294 s run (only the 1,673 s run has one: setup 1,319 s, force 292 s, tree 40.7 s).
+- Whether compact affinity matters through the wrapper launch (S10-11's figures equal the S10-09 unbatched run).
+- Server validation of `..._117676_0`.
 
-- Card speed-up of S5-02 (chunk 4) on medium/large: next card turn, with the end-to-end large run. Rebuild the card
-  objects in a clean build dir (make does not track the -D change).
+## Open, unscheduled
 
-- End-to-end run on the card (S4-01): needs --benchmark admission and card_run's known_hosts first.
-- The real Windows BOINC client with the Cygwin-built API (Sprint 4, needs BOINC installed).
-- Live card graphics feed (screensaver tested offline with demo snapshots only).
-- The guide followed verbatim by the lead.
+- Owner's 2026-11-16 goal (time-to-solution of a 1-2 TFLOPS GPU): no GPU reference time or Model table was ever
+  recorded. Restate or withdraw.
+- Laptop-only evidence: `runs/`, `.work/`, `.codex-logs/`, `build/s8..s10`; unmerged branches ticket/S8-05, S8-07,
+  S8-08, S9-03 exist only on local disks (origin has main only).
+- Filings: compiler items from S10-02, S10-09, S10-10 to GCC-KNC; knc-twin gaps (list in the lead notes) to the twin
+  lead; rerun of the 128-body chunk scaling and six gravity bodies on twin T1-06.
+- Package ships GPL/LGPL binaries (card app, GCC runtimes, Cygwin DLLs, libknc_vmath) with no licence or notice
+  files; SOURCES.md does not list them. Needed before the installer goes to anyone else.
+- Patch order uses z-prefixes; the setup-progress patch is classed Instrumentation and applied after Performance
+  patches, so a correctness-only baseline cannot carry it.
+- Pilot-study report not written (ledger frozen at Sprint 8, 14 predictions unscored); sprint notes 4-11 missing.
 
 ## Lead notes
+
+- 2026-11-18 workstation, repository evaluation (read-only, no card contact). Findings are in the sections above.
+  Sprint 13 tickets written (S13-01..S13-06); lead notes added to S10-11 (never implemented: b780cef is the ticket
+  only) and S11-05 (not started; ~78 code files in scope). GCC-KNC already works on this machine (its commits
+  59136aa5 Codex lookup, 0b51de04 no user paths): reuse both. Notes below this line were written on the laptop;
+  their sections "Proven"/"Not proven yet" of 2026-11-16 were replaced today.
 
 - 2026-11-16: knc-twin moved to its own repo (C:/Users/xuzhi/Documents/knc-twin). Ticket renames: x87 double rounding
   S14-37 -> T1-06; bounds above simulate S14-27 -> T1-03; multicore gaps S14-31 -> T1-05; sparse native image
