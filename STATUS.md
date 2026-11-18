@@ -104,6 +104,14 @@ checkout; CLAIMED = recorded by the lead, receipts in gitignored `runs/` or `.wo
   their worktrees; or (c) Claude engineers for these tickets. GCC-KNC's engineers on this host will hit the same
   Cygwin failure. Worktrees `.work/S13-01..03` exist, empty; tickets S13-02, S13-03, S13-06, S13-07, S12-01, S11-05
   are ready to dispatch: `MODEL=gpt-6.1-sol EFFORT=high TIER=priority SLOT=n bash tools/codex_run.sh <ID>`.
+- 2026-11-18 10:30 FIRST TASK THROUGH THE INSTALLED PACKAGE (S13-05): `..._core_fitting_40k_bodies__data__1_
+  1794499202_153768_2`, resumed by the owner 13:57Z, queued 5.5 min behind a GCC-KNC job, on the card 14:02:49Z to
+  15:30:30Z (87.7 min: about 16 min star setup, about 71 min steps at 1.41%/min), ledger turn
+  `claude-turn-knc-boinc-20261118T135716131325Z` closed success, BOINC elapsed 5,599 s. Not yet seen: report to the
+  server and validation. Card step phase at 159 W, 60 cores 100% (owner's monitor). OWNER DECISION: this 40k task is
+  the card baseline; no per-type x86 measuring (S13-09). Consequences: the step phase is about 80% of the baseline
+  (force/tree before star setup; S13-07 moved down); the wrapper's 75/25 progress split showed 90% for an hour.
+  It blocked PhiWeather for an hour (their 14:23Z launch was refused; lead's run-time guess was 4x too low).
 - 2026-11-18 08:53 OWNER INSTALLED the package into the live BOINC (`dist/knc-boinc-installer`, log
   `KNC-Install-20261118-085304-...log`, full backup under `backups/`). Read-only check by the lead: installed
   `milkyway_nbody.mic` and `knc_wrapper.exe` hashes equal the smoke-tested ones; cfg uses remote_base
