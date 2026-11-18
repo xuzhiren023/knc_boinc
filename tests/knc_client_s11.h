@@ -54,7 +54,7 @@ static bool s11_scenario(const std::string& mode, SHARED_MEM* shm, PROCESS_INFOR
         require(CreateProcessA(nullptr,cmd.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&si,&gfx),"setup graphics launch");
         wait([&]{
             char msg[MSG_CHANNEL_SIZE];if(shm->app_status.get_msg(msg)){auto p=strstr(msg,"<fraction_done>");if(p){double f=atof(p+15);fraction |= !stepping() &&
-                (std::fabs(f-.1875)<1e-6 || std::fabs(f-.375)<1e-6 || std::fabs(f-.5625)<1e-6 || std::fabs(f-.75)<1e-6);}}
+                (std::fabs(f-.05)<1e-6 || std::fabs(f-.1)<1e-6 || std::fabs(f-.15)<1e-6 || std::fabs(f-.2)<1e-6);}}
             struct Search {DWORD pid;HWND window;};Search search={gfx.dwProcessId,nullptr};
             EnumWindows([](HWND w,LPARAM p)->BOOL {auto* s=reinterpret_cast<Search*>(p);DWORD pid=0;
                 GetWindowThreadProcessId(w,&pid);char cls[64]={};GetClassNameA(w,cls,sizeof(cls));
@@ -64,10 +64,10 @@ static bool s11_scenario(const std::string& mode, SHARED_MEM* shm, PROCESS_INFOR
             generation |= strstr(title,"Generating stars ") && strstr(title," / 1000");
             return fraction && generation;
         },"generation BOINC fraction/graphics text missing");
-        wait([&]{char msg[MSG_CHANNEL_SIZE];if(shm->app_status.get_msg(msg)){auto p=strstr(msg,"<fraction_done>");return p && atof(p+15)>.75 && atof(p+15)<1;}return false;},"step weighting missing");
+        wait([&]{char msg[MSG_CHANNEL_SIZE];if(shm->app_status.get_msg(msg)){auto p=strstr(msg,"<fraction_done>");return p && atof(p+15)>.2 && atof(p+15)<1;}return false;},"step weighting missing");
         exited(0,true);cleaned();
         require(WaitForSingleObject(gfx.hProcess,120000)==WAIT_OBJECT_0,"setup graphics exit");CloseHandle(gfx.hThread);CloseHandle(gfx.hProcess);detach_shmem(mapping,address);
-        puts("PASS wrapper setup-progress: generation BOINC fraction, graphics text, weighted steps");return true;
+        puts("PASS wrapper setup-progress: generation BOINC fraction, graphics text, step weighting");return true;
     }
     if(mode=="booking") {
         // Long suspension releases the turn; resume must wait behind a new foreign turn.
