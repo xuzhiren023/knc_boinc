@@ -6,23 +6,33 @@ export PATH="/c/Users/xuzhi/Documents/gcc_knc/.work/_shared/toolchain/cygwin/bin
 mkdir -p build/tmp
 export TMPDIR="$PWD/build/tmp" TMP="$PWD/build/tmp" TEMP="$PWD/build/tmp"
 # Sources must already have been fetched/patched with scripts/fetch.sh.
-bash scripts/build-release.sh
-make -C mk -j2 knc-wrapper graphics
-# Package the timers-off release; never rebuild the default card configuration.
-bash scripts/package_card.sh build/s10/card-release/milkyway_nbody.mic
-package=dist/milkyway_package
+profile=release
+suffix=
+if [[ $# == 1 && $1 == --exact ]]; then
+    profile=release-exact
+    suffix=-exact
+elif [[ $# != 0 ]]; then
+    echo 'usage: make_package.sh [--exact]' >&2
+    exit 2
+fi
+bash scripts/build-release.sh "$profile"
+make -C mk -j8 knc-wrapper graphics
+stage="dist/card$suffix"
+bash scripts/package_card.sh "build/s10/card-$profile/milkyway_nbody.mic" "$stage"
+package="dist/milkyway_package$suffix"
 # A fresh inventory prevents stale app versions or DLLs surviving a rebuild.
 # Fixed, repository-relative generated directory only.
 root_path=$(realpath .)
 package_path=$(realpath -m "$package")
-[[ "$package_path" == "$root_path/dist/milkyway_package" ]] || {
+[[ "$package_path" == "$root_path/$package" ]] || {
     echo "Package directory resolves outside the expected build destination" >&2; exit 1;
 }
-rm -rf -- dist/milkyway_package
+rm -rf -- "$package"
 mkdir -p "$package"
 cp build/graphics/knc_nbody_graphics.exe "$package/"
 cp build/wrapper/knc_wrapper.exe "$package/"
-cp dist/card/milkyway_nbody.mic dist/card/*.so* "$package/"
+cp "$stage/milkyway_nbody.mic" "$stage"/*.so* "$package/"
+echo "$profile" > "$package/release-profile.txt"
 # Flat project-directory files: BOINC file_info names are basenames.
 sed 's/^package_dir=card$/package_dir=./' config/knc_wrapper.cfg.example > "$package/knc_wrapper.cfg.example"
 # Resolve Cygwin runtime imports transitively from the supplied host toolchain.
@@ -43,7 +53,7 @@ while ((${#pending[@]})); do
         fi
     done < <(printf '%s\n' "$imports" | sed -n 's/^[[:space:]]*DLL Name: \(cyg[^[:space:]]*\).*/\1/p')
 done
-python - "$package" <<'PY'
+"${PYTHON:-python}" - "$package" <<'PY'
 import pathlib
 import sys
 import xml.etree.ElementTree as ET
@@ -79,5 +89,5 @@ from xml.dom import minidom
 (package / 'app_info.xml').write_text(
     minidom.parseString(ET.tostring(root)).toprettyxml(indent='  '), encoding='utf-8')
 PY
-python packaging/check_package.py "$package"
+"${PYTHON:-python}" packaging/check_package.py "$package"
 printf 'Package ready: %s\n' "$package"

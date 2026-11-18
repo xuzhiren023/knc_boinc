@@ -419,6 +419,8 @@ int main(int argc,char** argv) {
         fs::path exe=fs::path(executable).parent_path();
         fs::path cfg=fs::exists("knc_wrapper.cfg")?fs::absolute("knc_wrapper.cfg"):exe/"knc_wrapper.cfg";
         configuration=std::make_unique<Config>(cfg,exe);Config& c=*configuration;
+        auto profile=trim(read(c.package/"release-profile.txt"));
+        if (profile=="release" || profile=="release-exact") log("release_profile="+profile);
         remote=std::make_unique<Card>(c,fake);Card& card=*remote;
         Task task(incoming,c,card);
         bool leased=fs::exists("knc_remote");

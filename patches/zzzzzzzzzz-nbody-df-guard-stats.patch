@@ -1,0 +1,73 @@
+--- a/nbody/src/nbody_mixeddwarf.c
++++ b/nbody/src/nbody_mixeddwarf.c
+@@ -64,13 +64,34 @@
+ #include "nbody_df_vector8.h"
+ /* Caller owns these flags; parallel node workers only read them. */
+ static int df8_exact, df8_velocity, df8_uncertain;
++#if NBODY_DF_STATS && NBODY_DF_VECTOR8_GUARD
++/* The serial decision owner also performs whole-velocity replays. */
++static unsigned long long df8_inside, df8_nonfinite, df8_replays, df8_outside;
++static real df8_min_outside;
++#endif
+ static int df8_less(real a, real b)
+ {
+ #if NBODY_DF_VECTOR8_GUARD
+-    if (df8_velocity && !df8_exact &&
+-        (!isfinite(a) || !isfinite(b) ||
+-         mw_fabs(a-b) <= NBODY_DF_VECTOR8_MARGIN*(mw_fabs(a)+mw_fabs(b))))
+-        df8_uncertain=1;
++    if (df8_velocity && !df8_exact)
++    {
++        if (!isfinite(a) || !isfinite(b) ||
++            mw_fabs(a-b) <= NBODY_DF_VECTOR8_MARGIN*(mw_fabs(a)+mw_fabs(b)))
++        {
++            df8_uncertain=1;
++#if NBODY_DF_STATS
++            if (!isfinite(a) || !isfinite(b)) ++df8_nonfinite;
++            else ++df8_inside;
++#endif
++        }
++#if NBODY_DF_STATS
++        else
++        {
++            real distance = mw_fabs(a-b)/(mw_fabs(a)+mw_fabs(b));
++            if (distance < df8_min_outside) df8_min_outside = distance;
++            ++df8_outside;
++        }
++#endif
++    }
+ #endif
+     return a < b;
+ }
+@@ -1202,6 +1223,9 @@
+ #if NBODY_DF_VECTOR8_GUARD
+     if (df8_uncertain)
+     {
++#if NBODY_DF_STATS
++        ++df8_replays;
++#endif
+         *rng=saved;
+         df8_exact=1;
+         v=vel_mag_base(r,a,b,dark,rng);
+@@ -1510,6 +1534,10 @@
+     * etc).    See Aarseth, SJ, Henon, M, & Wielen, R (1974) Astr & Ap, 37,
+     * 183.
+     */
++#if NBODY_DF_STATS && NBODY_DF_VECTOR8_GUARD
++        df8_inside = df8_nonfinite = df8_outside = df8_replays = 0;
++        df8_min_outside = INFINITY;
++#endif
+         GP_RESET();
+         GP_BEGIN(body);
+         unsigned int i = 0;
+@@ -1819,6 +1847,10 @@
+         cm_correction_by_comp(x, y, z, vx, vy, vz, masses, rShift, vShift, mass_d, nbody_baryon, nbody); //corrects dark component
+         //cm_correction(x, y, z, vx, vy, vz, masses, rShift, vShift, dwarf_mass, nbody);
+ 
++#if NBODY_DF_STATS && NBODY_DF_VECTOR8_GUARD
++        fprintf(stderr, "DF8_GUARD inside=%llu nonfinite=%llu outside=%llu replays=%llu min_outside=%.17g\n",
++                df8_inside, df8_nonfinite, df8_outside, df8_replays, df8_min_outside);
++#endif
+         /* pushing the bodies */
+         for (i = 0; i < nbody; i++)
+         {

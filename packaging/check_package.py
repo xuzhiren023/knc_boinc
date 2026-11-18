@@ -75,9 +75,11 @@ def check(package):
     require(mains == ['knc_wrapper.exe'], 'expected knc_wrapper.exe as sole main_program')
     require(len(declarations['knc_wrapper.exe'].findall('executable')) == 1,
             'main_program must be executable')
-    required = {'knc_wrapper.cfg.example', 'milkyway_nbody.mic', 'cygwin1.dll',
+    required = {'release-profile.txt', 'knc_wrapper.cfg.example', 'milkyway_nbody.mic', 'cygwin1.dll',
                 'cyggcc_s-seh-1.dll', 'cygstdc++-6.dll', 'cygiconv-2.dll', 'cygintl-8.dll'}
     require(required <= set(declarations), 'required host/card/config files missing')
+    profile = (package / 'release-profile.txt').read_text().strip()
+    require(profile in ('release', 'release-exact'), 'unknown release profile: ' + profile)
     require(any('.so' in n for n in declarations), 'card runtimes missing')
     print('PASS app_info.xml: milkyway_nbody 196/mt, 1 host CPU, {} files, wrapper main_program'.format(len(refs)))
 
