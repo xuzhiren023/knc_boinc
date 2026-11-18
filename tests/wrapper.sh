@@ -14,7 +14,7 @@ client=$(cygpath -am build/boinc/boinc_fake_client.exe)
 run=$(mktemp -d build/wrapper/test.XXXXXX)
 scenarios=("$@")
 if [[ ${#scenarios[@]} == 0 ]]; then
-    scenarios=(forum-contract sample-contract normal suspend quit abort unreachable graphics graphics-launch setup-progress checkpoint-config booking booking-disabled booking-requeue booking-quit scp-options cleanup-status app-killed restart-limit directory-lost periodic-lost periodic-fail periodic-suspend setup-quit slow-copy ledger-missing latch-present bad-config abort-offline abort-same backoff-orphan orphan-invalid midrun-latch quit-dead quit-no-pid suspended-restart ledger-timeout admission-quit sibling-backoff killed-owner refused-cleanup restart-start orphan-offline collected-cleanup)
+    scenarios=(forum-contract sample-contract normal suspend quit abort unreachable graphics graphics-launch setup-progress progress-split checkpoint-config booking booking-disabled booking-requeue booking-quit scp-options cleanup-status app-killed restart-limit directory-lost periodic-lost periodic-fail periodic-suspend setup-quit slow-copy ledger-missing latch-present bad-config abort-offline abort-same backoff-orphan orphan-invalid midrun-latch quit-dead quit-no-pid suspended-restart ledger-timeout admission-quit sibling-backoff killed-owner refused-cleanup restart-start orphan-offline collected-cleanup)
 fi
 # Targeted recovery tests need an uninterrupted reference too.
 case " ${scenarios[*]} " in
@@ -46,9 +46,14 @@ bodies=1024
 card_booking=0
 dma_stop_latch=$(cygpath -am "$slot/card/.dma-stop")
 CFG
-    if [[ "$scenario" == setup-quit || "$scenario" == setup-progress || "$scenario" == checkpoint-config || "$scenario" == booking* ]]; then
+    if [[ "$scenario" == setup-quit || "$scenario" == setup-progress || "$scenario" == progress-split || "$scenario" == checkpoint-config || "$scenario" == booking* ]]; then
         cp tests/wrapper_science.sh "$slot/package/milkyway_nbody.exe"
         chmod +x "$slot/package/milkyway_nbody.exe"
+        if [[ "$scenario" == progress-split ]]; then
+            cp tests/wrapper_split.sh "$slot/package/milkyway_nbody.exe"
+            printf 'app_restart_limit=0
+' >> "$slot/knc_wrapper.cfg"
+        fi
         interval=120
         [[ "$scenario" != checkpoint-config ]] || interval=180
         printf 'checkpoint_interval=%s\n' "$interval" >> "$slot/knc_wrapper.cfg"

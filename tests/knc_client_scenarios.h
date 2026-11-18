@@ -522,6 +522,28 @@ static void wrapper_scenario(const char* scenario, SHARED_MEM* shm, APP_CLIENT_S
         }
         printf("PASS wrapper %s\n",mode.c_str());return;
     }
+    if (mode=="progress-split") {
+        // Setup is about 20% of this fixture: the bar must not jump to 75% when setup ends, and must not
+        // go backwards when the wrapper restarts mid-run.
+        double latest=0,during_start=0,peak=0;
+        auto drain=[&] {
+            char msg[MSG_CHANNEL_SIZE];
+            while (shm->app_status.get_msg(msg)) {auto p=strstr(msg,"<fraction_done>");if (p) latest=atof(p+15);}
+        };
+        auto progress=[&] {auto t=contents(lease()+"/progress");return t.empty()?-1.0:atof(t.c_str());};
+        wait([&]{drain();return !lease().empty() && progress()>=0;},"steps did not start");
+        wait([&]{drain();if (progress()==0) during_start=std::max(during_start,latest);return progress()>=.25 && latest>0;},"step progress missing");
+        require(during_start<.5,"fraction right after setup is far above the setup share");
+        require(latest<.6,"fraction at 25% of steps ignores the long step phase");
+        peak=latest;
+        crash_wrapper();restart_wrapper();
+        wait([&]{drain();return latest>0;},"no fraction after restart");
+        require(latest>=peak-1e-9,"fraction went backwards across a wrapper restart");
+        while (!stopped()) {heartbeat();drain();if (latest>0) require(latest>=peak-1e-9,"fraction went backwards after restart");peak=std::max(peak,latest);Sleep(100);}
+        completed();
+        require(peak>.9,"fraction never approached completion");
+        puts("PASS wrapper progress-split: setup share follows the run, monotonic across restart");return;
+    }
     if (s11_scenario(mode,shm,pi,heartbeat,wait,stopped,exited,trace,cleaned)) return;
     if (mode=="cleanup-status") {
         exited(0,false);

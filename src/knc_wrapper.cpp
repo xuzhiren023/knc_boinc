@@ -591,6 +591,39 @@ struct Restarts {
         replace_file("knc_restarts",std::to_string(used)+(pending?" 1\n":" 0\n"));
     }
 };
+// Progress bar: setup and steps are weighted by the time this task actually spent in each, with no per-workunit
+// table. Before steps start, setup counts for a fifth of the run (the 40k baseline; the real share is learned
+// when steps begin). Once steps run, the step phase is projected as step seconds / step progress, a ratio that
+// never needs the body or step count. Wrapper restarts reload the saved seconds and the highest value shown.
+struct ProgressMap {
+    double floor=0,setup_acc=0,setup=-1,step=0;
+    static constexpr double prior_setup=.2;
+    ProgressMap() {
+        std::ifstream in("knc_progress");
+        double f,a,t,e;
+        if (in>>f>>a>>t>>e && std::isfinite(f+a+t+e) && f>=0 && f<=1 && a>=0 && e>=0) {floor=f;setup_acc=a;setup=t;step=e;}
+    }
+    double update(const State& s,double dt) {
+        double value;
+        if (!s.total || (!s.steps && setup<0)) {
+            if (!s.total) return std::max(floor,s.progress);
+            setup_acc+=dt;
+            value=prior_setup*s.generated/s.total;
+        } else {
+            if (setup<0) setup=std::max(setup_acc,1.0);
+            step+=dt;
+            double projected=s.progress>=.01?step/s.progress:setup*(1-prior_setup)/prior_setup;
+            value=(setup+step)/(setup+std::max(projected,step));
+            value=std::min(value,.99);
+        }
+        if (s.progress>=1 && s.steps) value=1;
+        floor=std::max(floor,std::min(value,1.0));
+        return floor;
+    }
+    void save() const {
+        replace_file("knc_progress",std::to_string(floor)+" "+std::to_string(setup_acc)+" "+std::to_string(setup)+" "+std::to_string(step)+"\n");
+    }
+};
 static int defer_setup(Graphics& graphics,const std::exception& fault) {
     log(fault.what());
     graphics.status=KNC_SETUP_FAULT;
@@ -833,6 +866,7 @@ int main(int argc,char** argv) {
         graphics.status=KNC_RUNNING; graphics.publish();
         bool suspended=false; auto suspend_since=Clock::now();auto booking_check=Clock::now(); auto last=Clock::now()-std::chrono::hours(1);
         auto last_host_check=Clock::now();
+        ProgressMap progress_map; auto progress_tick=Clock::now();
         int periodic_failures=0; // consecutive; 3 disable periodic copies for this invocation
         auto missing_since=Clock::time_point{};
         while (true) {
@@ -913,7 +947,11 @@ int main(int argc,char** argv) {
                 s=state(card); last=Clock::now();
                 graphics.generated=s.generated;graphics.total=s.total;
                 graphics.status=suspended?KNC_SUSPENDED:(!s.steps && s.total?KNC_GENERATING:KNC_RUNNING);graphics.publish();
-                boinc_fraction_done(s.total?(s.steps?.75+.25*s.progress:.75*s.generated/s.total):s.progress);
+                auto tick=Clock::now();
+                double dt=suspended?0:std::chrono::duration<double>(tick-progress_tick).count();
+                progress_tick=tick;
+                boinc_fraction_done(progress_map.update(s,std::min(dt,60.0)));
+                progress_map.save();
                 graphics.fetch(card,s,c.snapshot_interval);
                 if (s.exit==0) break;
                 // A long checkpoint download can span the entire supervisor
