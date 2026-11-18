@@ -1,0 +1,11 @@
+--- a/nbody/src/nbody_grav.c
++++ b/nbody/src/nbody_grav.c
+@@ -405,7 +405,7 @@
+ #else
+                 a = nbGravity(ctx, st, b);
+ #endif
+-                externAcc = mw_addv(nbExtAcceleration(&ctx->pot, Pos(b), barTime), LMCAcceleration(lmcfunction, Pos(b), LMCx, lmcmass, lmcscale, lmcscale2));
++                externAcc = mw_addv(nbWalkExternalAcceleration(&ctx->pot, Pos(b), barTime), LMCAcceleration(lmcfunction, Pos(b), LMCx, lmcmass, lmcscale, lmcscale2));
+                 /** WARNING!: Adding any code to this section may cause the checkpointing to randomly bug out. I'm not
+                     sure what causes this, but if you ever plan to add another gravity calculation outside of a new potential,
+                     take the time to manually test the checkpointing. It drove me nuts when I was trying to add the LMC as a

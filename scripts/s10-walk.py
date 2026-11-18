@@ -32,7 +32,7 @@ def phase(run, name='nbMapForceBody'):
     return float(re.search(r'^PHASE '+name+r' (\S+) \d+$',text,re.M)[1])
 
 def profiles(text):
-    pattern=r'^WALK_PROFILE step=(\d+) thread=(\d+) team=(\d+) bodies=(\d+) nodes=(\d+) interactions=(\d+) cells=(\d+) walk=(\S+) active=(\S+)$'
+    pattern=r'^WALK_PROFILE step=(\d+) thread=(\d+) team=(\d+) bodies=(\d+) nodes=(\d+) interactions=(\d+) cells=(\d+) walk=(\S+) active=(\S+)(?: external=\S+)?$'
     maps=[]
     for values in re.findall(pattern,text,re.M):
         step,thread,team,bodies,nodes,hits,cells=map(int,values[:7])
