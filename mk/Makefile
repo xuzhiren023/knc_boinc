@@ -22,6 +22,10 @@ export PATH := $(TOOLCHAIN):$(PATH)
 include sources.mk
 OUT := $(ROOT)/build/$(TARGET)
 OBJECTS := $(addprefix $(OUT)/,$(addsuffix .o,$(SOURCES)))
+comma := ,
+ifeq ($(STEP_OVERHEAD),1)
+OBJECTS += $(OUT)/nbody_step_overhead.o
+endif
 CPPFLAGS := $(COMMON_CPPFLAGS) -I$(ROOT)/config -I$(ROOT)/src $(addprefix -I$(UPSTREAM)/,$(INCLUDE_DIRS))
 ifneq ($(strip $(FORCE_CHUNK)),)
 CPPFLAGS += -DNBODY_FORCE_CHUNK=$(FORCE_CHUNK)
@@ -34,6 +38,14 @@ CPPFLAGS += -DNBODY_VECTOR_GRAVITY=$(VECTOR_GRAVITY)
 PHASE_TIMERS ?= 0
 STATIC_INTEGRATE ?= 0
 CPPFLAGS += -DNBODY_PHASE_TIMERS=$(PHASE_TIMERS) -DNBODY_STATIC_INTEGRATE=$(STATIC_INTEGRATE)
+# S13-16 Instrumentation, off by default: OpenMP region/barrier accounting per step via wrapped libgomp.
+# The default build's flags and option files stay byte-identical (nothing is added unless STEP_OVERHEAD=1).
+STEP_OVERHEAD ?= 0
+ifeq ($(STEP_OVERHEAD),1)
+CPPFLAGS += -DNBODY_STEP_OVERHEAD=1
+STEP_OVERHEAD_WRAP := GOMP_parallel GOMP_barrier GOMP_loop_end GOMP_loop_end_nowait  GOMP_loop_nonmonotonic_dynamic_start GOMP_loop_nonmonotonic_dynamic_next GOMP_single_start GOMP_critical_start
+COMMON_LDFLAGS += $(addprefix -Wl$(comma)--wrap=,$(STEP_OVERHEAD_WRAP))
+endif
 # Independent mixed-dwarf quadrature nodes; explicitly enabled for S8 card.
 PARALLEL_QUAD ?= 0
 CPPFLAGS += -DNBODY_PARALLEL_QUAD=$(PARALLEL_QUAD)
@@ -133,7 +145,7 @@ $(OBJECTS): $(OUT)/.build-options
 phase-config-check:
 $(OUT)/.phase-options: phase-config-check
 	@$(TOOLCHAIN)/mkdir -p $(OUT)
-	@printf '%s\n' '$(PHASE_TIMERS) $(STATIC_INTEGRATE)' > $@.tmp
+	@printf '%s\n' '$(PHASE_TIMERS) $(STATIC_INTEGRATE)$(if $(filter 1,$(STEP_OVERHEAD)), step-overhead)' > $@.tmp
 	@$(TOOLCHAIN)/cmp -s $@.tmp $@ || $(TOOLCHAIN)/cp $@.tmp $@
 	@$(TOOLCHAIN)/rm -f $@.tmp
 $(addprefix $(OUT)/nbody/src/,$(addsuffix .c.o,main nbody nbody_plain nbody_grav)): $(OUT)/.phase-options
@@ -172,6 +184,9 @@ $(OUT)/nbody/src/nbody_mixeddwarf.c.o: $(DF_SOURCE) $(dir $(DF_SOURCE))../includ
 	@$(TOOLCHAIN)/mkdir -p $(dir $@) ../build/tmp
 	$(CC) $(CPPFLAGS) $(CFLAGS) -I$(dir $(DF_SOURCE))../include -MMD -MP -c $(DF_SOURCE) -o $@
 endif
+$(OUT)/nbody_step_overhead.o: $(ROOT)/src/nbody_step_overhead.c $(ROOT)/src/nbody_step_overhead.h $(OUT)/.build-options
+	@$(TOOLCHAIN)/mkdir -p $(dir $@) ../build/tmp
+	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 $(filter $(OUT)/nbody/src/nbody_lua%,$(OBJECTS)): CPPFLAGS += $(NBODY_LUA_CPPFLAGS)
 $(filter $(OUT)/milkyway/src/milkyway_lua%,$(OBJECTS)): CPPFLAGS += $(MW_LUA_CPPFLAGS)
 -include $(OBJECTS:.o=.d)
