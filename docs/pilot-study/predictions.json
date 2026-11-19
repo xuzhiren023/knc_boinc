@@ -274,5 +274,56 @@
    "work/tickets/S10-10.md",
    "runs/card/w-knc17/"
   ]
+ },
+ {
+  "id": "s13-07-setup-ahead",
+  "tickets": [
+   "S13-07"
+  ],
+  "method": "model",
+  "status": "frozen 2026-11-18T23:34Z, before any card run",
+  "predicted_text": "card 40k-steps star setup, release about 350 s: DF_AHEAD 100 s (75-140); DF_AHEAD+DF_HOIST 70 s (50-105). Body hash of every variant equal to the x86 exact scalar profile; 1.30 waves and 17.9 integrals per body. Model: T_wave = P + J + k*t_block + sums, t_block fitted to the release (docs/research/s13-setup-parallelism.md); knc-twin gives the ordered sum (4,630-8,999 cycles) and one inner node block (26,081 cycles alone, 10,149 per block at four contexts), cut blocks unsupported.",
+  "predicted": 70,
+  "predicted_range": [
+   50,
+   105
+  ],
+  "predicted_winner": "DF_AHEAD+DF_HOIST, then DF_AHEAD, then release",
+  "measured_winner": null,
+  "measured": null,
+  "measured_text": null,
+  "baseline": 350,
+  "unit": "s",
+  "notes": "Scored value is the hoist variant's star setup seconds on 40k-steps. The DF_AHEAD-only prediction (100 s, 75-140) is in predicted_text. x86 at 8 threads: 365.9 -> 165.9 -> 82.1 s.",
+  "sources": [
+   "work/tickets/S13-07.md",
+   "docs/research/s13-setup-parallelism.md",
+   "scripts/model-s13-setup.py"
+  ]
+ },
+ {
+  "id": "s13-07-setup-fast",
+  "tickets": [
+   "S13-07"
+  ],
+  "method": "model",
+  "status": "frozen 2026-11-19T01:45Z, before any round-2 card run",
+  "predicted_text": "card 40k-steps star setup with the fast release toolchain (gcc-knc-16.2.0-4 -O3, tree 5, packet walk): release-fast about 348 s (S13-14 fast-timers 348.14 s); hoist-fast (DF_AHEAD+DF_HOIST) 65 s (55-80), i.e. the round-1 card 67.62 s times the S13-14 -O3 setup factor 0.968, with the round-1 card spread. Eight likelihoods exact on core-small, real-steps and 40k-steps for both; hoist-fast-check body hash and dSFMT state hash equal to the x86 exact scalar profile on 40k-steps and 117676 (110,000 bodies).",
+  "predicted": 65,
+  "predicted_range": [
+   55,
+   80
+  ],
+  "predicted_winner": "hoist-fast, then release-fast",
+  "measured_winner": null,
+  "measured": null,
+  "measured_text": null,
+  "baseline": 348,
+  "unit": "s",
+  "notes": "Scored value is hoist-fast's PHASE setup seconds on 40k-steps. No new model term; scaling of round 1 only.",
+  "sources": [
+   "work/tickets/S13-07.md",
+   "docs/research/s13-setup-parallelism.md"
+  ]
  }
 ]

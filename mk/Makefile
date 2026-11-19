@@ -66,6 +66,25 @@ DF_SPECIAL ?= 0
 DF_VMATH ?= 0
 DF_BATCH ?= 0
 CPPFLAGS += -DNBODY_DF_BATCH=$(DF_BATCH)
+# S13-07: predicted-chain integral memo on top of DF_BATCH. Off by default.
+DF_AHEAD ?= 0
+CPPFLAGS += -DNBODY_DF_AHEAD=$(DF_AHEAD)
+# S13-07: model-constant vector math of the cut-off branch computed once. Requires DF_AHEAD=1.
+DF_HOIST ?= 0
+ifeq ($(DF_AHEAD),1)
+ifneq ($(DF_BATCH),1)
+$(error DF_AHEAD requires DF_BATCH=1)
+endif
+endif
+ifeq ($(DF_HOIST),1)
+ifneq ($(DF_AHEAD),1)
+$(error DF_HOIST requires DF_AHEAD=1)
+endif
+endif
+CPPFLAGS += -DNBODY_DF_HOIST=$(DF_HOIST)
+# S13-07 Instrumentation: star-setup body and dSFMT state hashes in the shipped program. Off by default.
+SETUP_HASH ?= 0
+CPPFLAGS += -DNBODY_SETUP_HASH=$(SETUP_HASH)
 DF_VECTOR8 ?= 0
 DF_VECTOR8_GUARD ?= 0
 DF_VECTOR8_SCALAR_LOG_ATAN ?= 0
