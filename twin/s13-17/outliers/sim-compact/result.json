@@ -1,0 +1,677 @@
+{
+  "artifacts": {
+    "issue_log": "outliers/sim-compact\\issue-log.json",
+    "output_dir": "C:\\Users\\xuzhi\\Documents\\knc-boinc\\.work\\S13-17\\twin\\s13-17\\outliers\\sim-compact",
+    "result_json": "C:\\Users\\xuzhi\\Documents\\knc-boinc\\.work\\S13-17\\twin\\s13-17\\outliers\\sim-compact\\result.json",
+    "summary_md": "C:\\Users\\xuzhi\\Documents\\knc-boinc\\.work\\S13-17\\twin\\s13-17\\outliers\\sim-compact\\summary.md"
+  },
+  "assumptions": [
+    "OF after a shift by more than 1 is architecturally undefined; the model leaves it unchanged",
+    "line_tracking: true LRU replacement stands in for the hardware's pseudo-LRU; the L1 and L2 are modeled as private to the core with no coherence traffic",
+    "TLB sub-model: 64-entry fully associative LRU first-level DTLB for 4096-byte pages; a miss adds 29 cycles; second-level TLB reach and page walks are not modeled",
+    "L2 hardware prefetcher sub-model: a stream per 4 KiB page after two accesses with the same stride (<= 2 lines), prefetching 16 lines ahead within the page into L2; prefetched fills do not use L1 demand-miss slots (assumed)",
+    "memory service sub-model: one memory fill per 20 core cycles for this core (measured sequential-stream rate, includes the hardware prefetcher); card-level sharing not modeled",
+    "no code layout (records without encoding.bytes): prefix decode delays, alignment padding and encoding pairing limits are not modeled; convert a disassembly with scripts/from_binary.py to include them",
+    "instruction cache: code is assumed resident in the L1 instruction cache (steady-state hot region)",
+    "a taken forward branch, call or return costs the core 1 issue cycle(s) for the prefetch-buffer refill (R02 ch.4; S8-01 C10 fixed-direction row at four threads); loop back-edges pay nothing (S8-01 C9 at two threads); hidden at one thread by the same-context spacing",
+    "register results are available to any context's dependent instruction exactly latency cycles after issue; no bypass penalties beyond the measured latencies",
+    "no record carries encoding hints, so every V-eligible instruction is assumed to satisfy the R02 p.56 encoding pairing rules",
+    "x87 instructions issue on U only (register-file diagram, R01) and alone (S12-31); a memory-operand x87 load or arithmetic instruction holds its context until its result is complete; x87 stores retire like scalar stores"
+  ],
+  "calibration_status": {
+    "held_out_validation_cases": 160,
+    "not_validated_shapes": {
+      "x87_sparse_rows_l1": {
+        "evidence": "S12-30 small cases, 16 held-out rows, one thread",
+        "median_abs_error_pct": 16.0,
+        "note": "random-column sparse products into a 32 KiB x: uniformly 12 to 18% slow (L1 conflict misses under true LRU, input instance), rankings right; the error exceeds the 10% bar, so results stay unvalidated_scenario_estimate",
+        "worst_abs_error_pct": 17.9
+      }
+    },
+    "note": "Simulated/analytical outputs are model results, never native measurements. ",
+    "state": "imported_microbenchmarks_with_compiled_heldout_check",
+    "statement": "Core timing is inherited from core-x100-measured (measured or derived on this card: S6-03, S8-01, S8-12, S12-31). Predictions were compared with 119 characterization rows (held-out median error 0.9/0.4/1.6% at 1/2/4 threads, ranking 0.989) and with 105 held-out compiled rows from the binaries that ran on the card (S12-31 row loops, HPCG kernels L2-resident and memory-bound, S12-30 sparse products): median error 3.1%, right winner 39 of 39 pairs more than 5% apart. The decision bar's error and ranking criteria are met; its breadth (loops from at least five M4 programs) is not: shapes outside validated_shapes are unvalidated_scenario_estimate. Recording run of the final engine (profile hash 2058f0ec...).",
+    "synthetic": false,
+    "validated_shapes": {
+      "l1_l2_dependent_loads": {
+        "evidence": "S6-03 l1.load_lat/rt, l2.load_lat/rt, memory.load_lat, masked/convert store-reload chains",
+        "median_abs_error_pct": 2.0,
+        "note": "pointer chases and independent loads with L1/L2-resident or cold footprints; independent store/reload pairs are over-charged (spill_reload.rt +78%)",
+        "worst_abs_error_pct": 14.0
+      },
+      "l1_resident_stores_prefetch_pairing": {
+        "evidence": "S6-03 l1.store_normal, masked_store rows, store_stream rows, C2 prefetch pairing",
+        "median_abs_error_pct": 2.0,
+        "note": "stores to resident lines, no-read stores, vprefetch0/1 pairing",
+        "worst_abs_error_pct": 12.0
+      },
+      "register_vector_chain_l1": {
+        "evidence": "S6-03 vector .lat/.rt rows, swizzles, conversions, C7, C9 register chains at 1/2/4 threads",
+        "median_abs_error_pct": 1.0,
+        "note": "L1-resident vector arithmetic with register dependencies, pairing and loop control; worst case vpaddd.rt at two threads (measured 2.32, a flagged row)",
+        "worst_abs_error_pct": 11.0
+      },
+      "scalar_mask_l1": {
+        "evidence": "S6-03 scalar_add/xor, kmov/kand/kxor rows, pair.* rows, agi.gap0-4",
+        "median_abs_error_pct": 1.0,
+        "note": "scalar integer and mask chains, pairing, address-generation interlock",
+        "worst_abs_error_pct": 5.0
+      },
+      "x87_register_chain": {
+        "evidence": "S6-03 x87_add/mul/div .lat/.rt rows",
+        "median_abs_error_pct": 1.0,
+        "note": "x87 register chains and the divider occupancy; memory-form x87 chains not separately measured",
+        "worst_abs_error_pct": 3.0
+      },
+      "x87_row_loop_l1": {
+        "evidence": "S12-31 microbench, 65 held-out variants (tests/heldout_native/s12-31-microbench), one thread",
+        "median_abs_error_pct": 2.9,
+        "note": "x87 sparse row products with data in L1, converted from the binary with code layout; padding, prefixes and loop-body order included",
+        "worst_abs_error_pct": 3.8
+      },
+      "x87_sparse_rows_l2": {
+        "evidence": "S12-31 HPCG toy, 16 held-out kernels (ComputeSPMV_ref, ComputeSYMGS_ref, eight builds), one thread",
+        "median_abs_error_pct": 3.7,
+        "note": "HPCG-shaped x87 sparse rows with the matrix resident in L2",
+        "worst_abs_error_pct": 6.6
+      },
+      "x87_sparse_rows_memory_stream": {
+        "evidence": "S12-31 HPCG 104-cubed SpMV, 8 held-out builds, one thread",
+        "median_abs_error_pct": 3.7,
+        "note": "the same shape streaming from memory on one thread (TLB, L2 prefetcher and memory service modeled); not validated at several threads",
+        "worst_abs_error_pct": 4.1
+      }
+    }
+  },
+  "engine_version": "0.4.0",
+  "functional_check": {
+    "checked": 2,
+    "mismatches": [],
+    "status": "ok"
+  },
+  "input": {
+    "hash_sha256": "6947d60ccf217d1c24b1827c1bee877c42088898ef09c61cfc3781811ec3cd11",
+    "kernel": {
+      "contexts": [
+        0
+      ],
+      "instructions": {
+        "0": 37
+      },
+      "loop": {
+        "label": ".L207"
+      },
+      "name": "nbody_mass__nbRemoveOutliersCompact__.L207",
+      "numerical_policy": {
+        "daz": false,
+        "ftz": false,
+        "ftz_rule": "tiny",
+        "gather_completion": "one_line",
+        "nan_compare": "any_nan",
+        "rounding": "rn",
+        "x87_control_word": "0x037f"
+      },
+      "representation": "normalized-records",
+      "scenario": {
+        "branch": {
+          "type": "all_predicted"
+        },
+        "frontend": {
+          "icache": "warm"
+        },
+        "memory": {
+          "cold_level": "memory",
+          "hardware_prefetcher": "auto",
+          "memory_service": "auto",
+          "page_bytes": 4096,
+          "tlb": "auto",
+          "type": "line_tracking"
+        }
+      },
+      "unit_of_work": {
+        "count": 1,
+        "name": "one outlier pass over the 40k-steps arrays (40,000 body records, 5,000 light)"
+      }
+    },
+    "path": "C:\\Users\\xuzhi\\Documents\\knc-boinc\\.work\\S13-17\\twin\\s13-17\\outliers\\compact.json"
+  },
+  "invocation": {
+    "argv": [
+      "C:/Users/xuzhi/.claude/skills/knc-twin/scripts/knc_twin.py",
+      "simulate",
+      "outliers/compact.json",
+      "--profile",
+      "card-7120-measured",
+      "--out",
+      "outliers/sim-compact"
+    ],
+    "command": "simulate",
+    "cwd": "C:\\Users\\xuzhi\\Documents\\knc-boinc\\.work\\S13-17\\twin\\s13-17",
+    "python": "3.12.10"
+  },
+  "limiting_constraints": [
+    {
+      "constraint": "core_busy",
+      "context_cycles": 130752
+    },
+    {
+      "constraint": "spacing",
+      "context_cycles": 85455
+    },
+    {
+      "constraint": "x87_serial",
+      "context_cycles": 52794
+    },
+    {
+      "constraint": "miss_stall",
+      "context_cycles": 47324
+    }
+  ],
+  "message": "predicted 488707 core cycles (488707.000 per unit) for 149791 dynamic instructions on 1 context(s); unvalidated_scenario_estimate",
+  "parameters_used": {
+    "core.contexts": {
+      "source": "R01 \u00a72.1; R17 slide 10",
+      "status": "documented",
+      "unit": "hardware threads per core",
+      "value": 4
+    },
+    "core.min_issue_gap_same_context": {
+      "source": "R02 ch.4 (page locator missing): one context never issues in two consecutive cycles; R01 pp.19, 23-24 (same fact, docs/research/knc-machine.yaml thread_issue_interval); R17 slide 11; consistent with S6-03 measured 2.08 ticks per independent op at one thread",
+      "status": "documented",
+      "unit": "cycles between two issue events of one context",
+      "value": 2
+    },
+    "frontend.slow_prefix_decode_cycles": {
+      "source": "R02 p.56 (prefix decode): 62, c4/c5, REX and 0f prefixes decode with no penalty; 66, 67, lock, segment and rep prefixes take two cycles each",
+      "status": "documented",
+      "unit": "decode cycles per prefix",
+      "value": 2
+    },
+    "frontend.taken_branch_core_bubble_cycles": {
+      "source": "S8-01 C10 fixed-direction row: 6.22 per branch at one thread, 17.02 at four (three issues plus about one core cycle per unit); R02 ch.4 one-clock refill bubble. Hidden at one thread by the same-context spacing. Scope: forward transfers only (S8-01 C9 register chains at two threads show no cost for the loop back-edge).",
+      "status": "derived",
+      "unit": "core issue cycles lost after a taken branch",
+      "value": 1
+    },
+    "l1.accesses_per_cycle": {
+      "source": "R17 slide 13 (one L1 access per cycle, load or store)",
+      "status": "documented",
+      "unit": "L1 data accesses per core cycle (loads and stores, not prefetches)",
+      "value": 1
+    },
+    "l1.demand_load_miss_stalls_context": {
+      "source": "R08 cache performance notes ('In-order design stalls thread on L1 Data Cache Misses (except for store misses); other threads on the same core can continue'); R02 ch.4 (thread-specific flush on a miss)",
+      "status": "documented",
+      "unit": "boolean",
+      "value": true
+    },
+    "l1.outstanding_demand_misses_per_core": {
+      "source": "R08 concurrency slide ('each core can only support 8 outstanding L1 Data Cache misses')",
+      "status": "documented",
+      "unit": "cache lines",
+      "value": 8
+    },
+    "l1.size_bytes": {
+      "source": "R01 \u00a72.1; R08; R17 slide 13",
+      "status": "documented",
+      "unit": "bytes",
+      "value": 32768
+    },
+    "l1.ways": {
+      "source": "R01 \u00a72.1; R17 slide 13",
+      "status": "documented",
+      "unit": "ways",
+      "value": 8
+    },
+    "l2.hw_prefetch_depth_lines": {
+      "source": "S6-03 memory.load_rt 37.35 ticks per sequential line at one thread with the hardware prefetcher active: the HWP sub-model reproduces 37.4 with depth 16 (40.2 at 12, 51.4 at 8); at four threads it gives 85.5 against 77.9 (see references/validation.md)",
+      "status": "derived",
+      "unit": "lines ahead per confirmed stream",
+      "value": 16
+    },
+    "l2.hw_prefetch_max_stride_lines": {
+      "source": "R08 ('identifies strides up to 2 cache lines')",
+      "status": "documented",
+      "unit": "lines",
+      "value": 2
+    },
+    "l2.hw_prefetch_streams": {
+      "source": "R01 p.19 (16-stream L2 hardware prefetcher, 4 KiB bounded)",
+      "status": "documented",
+      "unit": "streams per core",
+      "value": 16
+    },
+    "l2.hw_prefetch_trains_on_stores": {
+      "source": "R01 TUNE_PREFQ bits (separate enables for non-RFO data reads and RFO/store reads) show the L2 prefetcher tracks store streams",
+      "status": "documented",
+      "unit": "boolean",
+      "value": true
+    },
+    "l2.size_bytes": {
+      "source": "R01 pp.22-23; R08; R17 slide 14",
+      "status": "documented",
+      "unit": "bytes",
+      "value": 524288
+    },
+    "l2.ways": {
+      "source": "R08; R17 slide 14",
+      "status": "documented",
+      "unit": "ways",
+      "value": 8
+    },
+    "latency.agi_cycles": {
+      "source": "S6-03 agi.gap0 3.11 vs 2.08 baseline at one thread: the dependent load issued one cycle after its earliest slot, i.e. address usable 3 cycles after the write issued; R01 p.19",
+      "status": "measured",
+      "unit": "cycles",
+      "value": 3
+    },
+    "latency.branch_taken_bubble": {
+      "source": "S8-01 C9: loop costs about 2 ticks per vector op plus 2 per loop branch at one thread (the branch costs its issue slot only)",
+      "status": "derived",
+      "unit": "cycles",
+      "value": 0
+    },
+    "latency.l2_hit": {
+      "source": "S6-03 l2.load_lat 24.42 (one thread), 25.68 at four threads",
+      "status": "measured",
+      "unit": "cycles",
+      "value": 24
+    },
+    "latency.memory": {
+      "source": "S6-03 memory.load_lat 356.53 per dependent hop at one thread (idle) minus the first-level TLB miss of 29 cycles (tlb.l1_miss_penalty_cycles): the measured chain touches a new 4 KiB page at every hop and the TLB sub-model charges that miss explicitly. 0.2.x used 357 and double-counted it when the TLB was modeled.",
+      "status": "derived",
+      "unit": "cycles",
+      "value": 328
+    },
+    "latency.scalar_alu": {
+      "source": "R17 slide 10; S6-03 scalar_add.lat 2.08 (<=2 bound)",
+      "status": "documented",
+      "unit": "cycles",
+      "value": 1
+    },
+    "latency.scalar_load_l1": {
+      "source": "S6-03 l1.load_lat 3.03 (one thread)",
+      "status": "measured",
+      "unit": "cycles",
+      "value": 3
+    },
+    "latency.store_to_load_same_line": {
+      "source": "S8-12 C9 memory chain u1 11.07 per link = folded-load add (4) + store-to-load path; spill_reload.lat 12.11 = path + plain load (5)",
+      "status": "derived",
+      "unit": "cycles after a store issues before a load of the same line sees the data",
+      "value": 7
+    },
+    "latency.x87_add": {
+      "source": "S6-03 x87_add.lat 3.02",
+      "status": "measured",
+      "unit": "cycles",
+      "value": 3
+    },
+    "latency.x87_compare": {
+      "source": "assumed equal to the measured x87 add latency",
+      "status": "assumed",
+      "unit": "cycles",
+      "value": 3
+    },
+    "latency.x87_control": {
+      "source": "prior from the published Pentium (P5) instruction timings (FLDCW 7 clocks; FNSTCW and FNSTSW are 2). Not measured on KNC; all three are charged the FLDCW value.",
+      "status": "assumed",
+      "unit": "cycles",
+      "value": 7
+    },
+    "latency.x87_load": {
+      "source": "S12-31 gas_0 488.9 and adj_0 433.5 cycles per 27-product row fix the sum of this value and the fmull memory form (operand read plus multiply) at 7 cycles; the split 3 + (1 + 3) keeps the measured x87 multiply latency of 3 and the documented one-cycle scalar load (R08)",
+      "status": "derived",
+      "unit": "cycles from issue until the loaded value is on the x87 stack",
+      "value": 3
+    },
+    "latency.x87_mem_operand_load": {
+      "source": "see latency.x87_load: the sum is measured, the split is assumed (R08: one-cycle scalar load)",
+      "status": "derived",
+      "unit": "cycles for the memory operand of an x87 arithmetic instruction before the operation starts",
+      "value": 1
+    },
+    "latency.x87_move": {
+      "source": "evidence E (estimate), inferred: same pipeline as the measured x87 add (S6-03 x87_add.lat 3.02), no KNC source for fld/fst/fxch/fldz; fld from memory uses the load latency instead",
+      "status": "assumed",
+      "unit": "cycles",
+      "value": 3
+    },
+    "latency.x87_mul": {
+      "source": "S6-03 x87_mul.lat 3.02",
+      "status": "measured",
+      "unit": "cycles",
+      "value": 3
+    },
+    "memory.core_service_cycles_per_line": {
+      "source": "S6-03 memory.load_rt per core at four threads 19.48 ticks per line (37.35 at one thread); modeled as the integer 20",
+      "status": "measured",
+      "unit": "core cycles between memory fills for one core (sequential stream, hardware prefetcher active)",
+      "value": 20
+    },
+    "occupancy.x87_mul": {
+      "source": "S6-03 x87_mul.rt 4.02 per thread at two threads (one per 2 cycles per core)",
+      "status": "measured",
+      "unit": "core cycles",
+      "value": 2
+    },
+    "pairing.dependent_pairs_allowed": {
+      "source": "R02 p.56 (cmp/jcc, push/push, pop/pop); push/pop not modeled",
+      "status": "documented",
+      "unit": "U/V pairs allowed despite a flag dependency",
+      "value": [
+        [
+          "cmp",
+          "jcc"
+        ],
+        [
+          "test",
+          "jcc"
+        ]
+      ]
+    },
+    "pairing.encoding_rules": {
+      "source": "R02 p.56",
+      "status": "documented",
+      "unit": "rules",
+      "value": {
+        "max_bytes": 8,
+        "no_displacement_and_immediate": true,
+        "no_vex_mvex_with_disp32": true
+      }
+    },
+    "pairing.load_store_pair": {
+      "source": "S6-03 spill_reload.rt at four threads: 1.07 core cycles per vector store plus reload, so a U-pipe load and a V-pipe store issue in one cycle; the L1 access limit is applied to loads only",
+      "status": "derived",
+      "unit": "boolean",
+      "value": true
+    },
+    "pairing.v_eligible_classes": {
+      "source": "R02 p.34 Table 3-1 (mask, vector store, packstore, prefetch, scalar); R17 slide 10 (scalar dual issue)",
+      "status": "documented",
+      "unit": "instruction classes that may issue on the V pipe",
+      "value": [
+        "scalar_alu",
+        "scalar_rmw",
+        "scalar_load",
+        "scalar_store",
+        "branch",
+        "mask_op",
+        "vector_store",
+        "vector_packstore",
+        "prefetch_l1",
+        "prefetch_l2"
+      ]
+    },
+    "pairing.v_jmp_pairs": {
+      "source": "S8-01 C10 fixed-direction row: cmp/je, add, jmp cost three issue events per unit (6.22 ticks at one thread), so the jmp did not pair with the add; conditional branches keep the cmp/jcc pairing (R02 p.56)",
+      "status": "measured",
+      "unit": "boolean: may an unconditional jmp issue in the V slot",
+      "value": false
+    },
+    "pairing.v_nop_pairs": {
+      "source": "S12-31 microbench window 5: fifteen single-byte NOPs before the loop cost 22.7 ns per row, 1.51 ns (one issue) each; S6-03 agi.gap1-4 for the U side",
+      "status": "measured",
+      "unit": "boolean",
+      "value": false
+    },
+    "pairing.x87_pairs_with_scalar": {
+      "source": "S12-31 microbench, card windows 3 and 5 (2026-11-15): moving faddp out from between cmp and jg saves one issue per iteration (adj_0 and mid_0 -44.8/-45.6 ns per 27-product row, 1.66 ns per iteration); an x87 instruction issues alone",
+      "status": "measured",
+      "unit": "boolean",
+      "value": false
+    },
+    "store.load_after_store_interlock_cycles": {
+      "source": "S6-03 spill_reload.rt 4.20/4.26 per pair at two/four threads and S8-12 C9 memory chains u2/u4 8.56/8.30 per link at one thread (two issues plus four cycles); vector rows only, applied to scalar stores as well (assumed)",
+      "status": "derived",
+      "unit": "cycles after a store before the same context may issue a load",
+      "value": 4
+    },
+    "tlb.l1_entries_4k": {
+      "source": "S8-12 C4 rerun (2026-11-08): loads cost L1 latency up to 64 4 KiB pages per core and about 29 ticks more beyond",
+      "status": "measured",
+      "unit": "pages",
+      "value": 64
+    },
+    "tlb.l1_miss_penalty_cycles": {
+      "source": "S8-12 C4 rerun: 31.76-31.79 vs 3.01-3.02 ticks per load at one thread",
+      "status": "measured",
+      "unit": "cycles",
+      "value": 29
+    },
+    "x87.mem_operand_serializes": {
+      "source": "S12-31 microbench (card windows 3 and 5): the row loop costs two cycles per issue plus a constant whatever follows fmull (faddp directly, or add and cmp first), so the instructions after an x87 memory-operand instruction do not issue while it completes",
+      "status": "derived",
+      "unit": "boolean",
+      "value": true
+    }
+  },
+  "prediction": {
+    "active_contexts": [
+      0
+    ],
+    "core_issue_utilization": 0.2778,
+    "dynamic_instructions": 149791,
+    "frontend": {
+      "decode_delay_cycles": 0,
+      "icache_misses": 0,
+      "layout": false,
+      "padding_nops": 0,
+      "slow_prefix_instructions": 0,
+      "taken_branch_bubbles": 4032
+    },
+    "functional_exactness": "exact",
+    "input_files": [
+      {
+        "addr": "0x11000000",
+        "bytes": 40000,
+        "file": "use.bin",
+        "format": "raw",
+        "sha256": "23be8d5c2358303663bf0ce88ec82eeea63bfdf7be91a1dcef09c88ba51e85e2"
+      },
+      {
+        "addr": "0x11100000",
+        "bytes": 40000,
+        "file": "var.bin",
+        "format": "raw",
+        "sha256": "bb52fe0f9eecacbce3aee3afa7024f243648c4aa18dfe7a29966a74f51bb20a7"
+      },
+      {
+        "addr": "0x11200000",
+        "bytes": 216,
+        "file": "ave.bin",
+        "format": "raw",
+        "sha256": "5c751589098218788e1fe17477c1073aa8c6e8bb3f11cbfd951126591b468b8a"
+      },
+      {
+        "addr": "0x11300000",
+        "bytes": 10184,
+        "file": "hist.bin",
+        "format": "raw",
+        "sha256": "13d62c2c5a52f4feb9b7a17aad52450327aec6bdf554b545ccac2ed4063e0e4a"
+      },
+      {
+        "addr": "0x11400000",
+        "bytes": 216,
+        "file": "zeros.bin",
+        "format": "raw",
+        "sha256": "a5645e7a3fa0866cde8842c4dab96567507c3d1a3c028b816bc63f6966367b70"
+      },
+      {
+        "addr": "0x11500000",
+        "bytes": 216,
+        "file": "zeros.bin",
+        "format": "raw",
+        "sha256": "a5645e7a3fa0866cde8842c4dab96567507c3d1a3c028b816bc63f6966367b70"
+      },
+      {
+        "addr": "0x11600000",
+        "bytes": 512,
+        "file": "stack.bin",
+        "format": "raw",
+        "sha256": "076a27c79e5ace2a3d47f9dd2e83e4ff6ea8872b3c2218f66c92b89b55f36560"
+      }
+    ],
+    "issue_events": 135760,
+    "issue_span_cycles": 488707,
+    "kind": "timing_prediction_core_cycles",
+    "memory": {
+      "cold_level": "memory",
+      "stats": {
+        "accesses": 61424,
+        "hw_prefetch_hits": 0,
+        "hw_prefetches": 1393,
+        "inflight_waits": 1,
+        "l1_hits": 60134,
+        "l2_hits": 1231,
+        "memory": 59,
+        "memory_service_waits": 468,
+        "outstanding_limit_stalls": 0,
+        "prefetches": 0,
+        "prefetches_useless": 0,
+        "store_misses": 1,
+        "tlb_misses": 25
+      },
+      "submodels": [
+        "tlb",
+        "hardware_prefetcher",
+        "memory_service"
+      ],
+      "type": "line_tracking",
+      "warm_ranges": 0
+    },
+    "pair_fraction": 0.1873,
+    "per_context": {
+      "0": {
+        "completion": 488707,
+        "dynamic_instructions": 149791,
+        "first_issue": 0,
+        "issued": 149791,
+        "last_issue": 488706,
+        "pairs": 14031,
+        "stall_cycles": {
+          "core_busy": 130752,
+          "dependency": 20502,
+          "miss_stall": 47324,
+          "spacing": 85455,
+          "store_interlock": 16120,
+          "x87_serial": 52794
+        }
+      }
+    },
+    "predicted_cycles": 488707,
+    "predicted_cycles_per_unit": 488707.0,
+    "result_class": {
+      "class": "unvalidated_scenario_estimate",
+      "reasons": [
+        "the kernel declares no provenance.shape, so no held-out validation can vouch for it",
+        "TLB, L2 hardware prefetcher and memory service sub-models are part of the memory domain (scenario: tlb=auto, hardware_prefetcher=auto, memory_service=auto)",
+        "the trace misses L1 (1231 L2, 59 memory accesses): cache behaviour is modeled, not validated"
+      ]
+    },
+    "unit_count": 1,
+    "unit_of_work": null
+  },
+  "profile": {
+    "calibration": {
+      "held_out_validation_cases": 160,
+      "not_validated_shapes": {
+        "x87_sparse_rows_l1": {
+          "evidence": "S12-30 small cases, 16 held-out rows, one thread",
+          "median_abs_error_pct": 16.0,
+          "note": "random-column sparse products into a 32 KiB x: uniformly 12 to 18% slow (L1 conflict misses under true LRU, input instance), rankings right; the error exceeds the 10% bar, so results stay unvalidated_scenario_estimate",
+          "worst_abs_error_pct": 17.9
+        }
+      },
+      "state": "imported_microbenchmarks_with_compiled_heldout_check",
+      "statement": "Core timing is inherited from core-x100-measured (measured or derived on this card: S6-03, S8-01, S8-12, S12-31). Predictions were compared with 119 characterization rows (held-out median error 0.9/0.4/1.6% at 1/2/4 threads, ranking 0.989) and with 105 held-out compiled rows from the binaries that ran on the card (S12-31 row loops, HPCG kernels L2-resident and memory-bound, S12-30 sparse products): median error 3.1%, right winner 39 of 39 pairs more than 5% apart. The decision bar's error and ranking criteria are met; its breadth (loops from at least five M4 programs) is not: shapes outside validated_shapes are unvalidated_scenario_estimate. Recording run of the final engine (profile hash 2058f0ec...).",
+      "validated_shapes": {
+        "l1_l2_dependent_loads": {
+          "evidence": "S6-03 l1.load_lat/rt, l2.load_lat/rt, memory.load_lat, masked/convert store-reload chains",
+          "median_abs_error_pct": 2.0,
+          "note": "pointer chases and independent loads with L1/L2-resident or cold footprints; independent store/reload pairs are over-charged (spill_reload.rt +78%)",
+          "worst_abs_error_pct": 14.0
+        },
+        "l1_resident_stores_prefetch_pairing": {
+          "evidence": "S6-03 l1.store_normal, masked_store rows, store_stream rows, C2 prefetch pairing",
+          "median_abs_error_pct": 2.0,
+          "note": "stores to resident lines, no-read stores, vprefetch0/1 pairing",
+          "worst_abs_error_pct": 12.0
+        },
+        "register_vector_chain_l1": {
+          "evidence": "S6-03 vector .lat/.rt rows, swizzles, conversions, C7, C9 register chains at 1/2/4 threads",
+          "median_abs_error_pct": 1.0,
+          "note": "L1-resident vector arithmetic with register dependencies, pairing and loop control; worst case vpaddd.rt at two threads (measured 2.32, a flagged row)",
+          "worst_abs_error_pct": 11.0
+        },
+        "scalar_mask_l1": {
+          "evidence": "S6-03 scalar_add/xor, kmov/kand/kxor rows, pair.* rows, agi.gap0-4",
+          "median_abs_error_pct": 1.0,
+          "note": "scalar integer and mask chains, pairing, address-generation interlock",
+          "worst_abs_error_pct": 5.0
+        },
+        "x87_register_chain": {
+          "evidence": "S6-03 x87_add/mul/div .lat/.rt rows",
+          "median_abs_error_pct": 1.0,
+          "note": "x87 register chains and the divider occupancy; memory-form x87 chains not separately measured",
+          "worst_abs_error_pct": 3.0
+        },
+        "x87_row_loop_l1": {
+          "evidence": "S12-31 microbench, 65 held-out variants (tests/heldout_native/s12-31-microbench), one thread",
+          "median_abs_error_pct": 2.9,
+          "note": "x87 sparse row products with data in L1, converted from the binary with code layout; padding, prefixes and loop-body order included",
+          "worst_abs_error_pct": 3.8
+        },
+        "x87_sparse_rows_l2": {
+          "evidence": "S12-31 HPCG toy, 16 held-out kernels (ComputeSPMV_ref, ComputeSYMGS_ref, eight builds), one thread",
+          "median_abs_error_pct": 3.7,
+          "note": "HPCG-shaped x87 sparse rows with the matrix resident in L2",
+          "worst_abs_error_pct": 6.6
+        },
+        "x87_sparse_rows_memory_stream": {
+          "evidence": "S12-31 HPCG 104-cubed SpMV, 8 held-out builds, one thread",
+          "median_abs_error_pct": 3.7,
+          "note": "the same shape streaming from memory on one thread (TLB, L2 prefetcher and memory service modeled); not validated at several threads",
+          "worst_abs_error_pct": 4.1
+        }
+      }
+    },
+    "chain": [
+      "knc-common",
+      "core-x100-measured",
+      "card-7120-measured"
+    ],
+    "core_profile_hash": "0c733355acdbe1aa6a37b631e334d4ee7d3bf088485727de0749e706f67aebc1",
+    "hash": "0c733355acdbe1aa6a37b631e334d4ee7d3bf088485727de0749e706f67aebc1",
+    "id": "card-7120-measured",
+    "kind": "card",
+    "multicore_overlay_hash": null,
+    "native_measurement_ids": [
+      "claude-9ff69c42d2f445e1ab72247e84215189",
+      "claude-b24dd087310243e08274072aea418e97",
+      "S6-03: card_run jobs claude-0380b2ec, claude-7191652b, claude-b1f534af (2026-11-06), .work/_shared/S6-03/knc-char.mic, median of five group medians, spread <2% unless starred",
+      "S8-01: .work/_shared/tmp/claude-s8-01/job1..job19 (2026-11-07/08), one launch each",
+      "S8-10 C11: .work/_shared/tmp/claude-s8-10-out/c11-*.out (2026-11-09), three launches",
+      "S8-12 reruns: .work/_shared/tmp/claude-s8-12/job{1..6}-*.out (2026-11-08)",
+      "S8-17 C12: .work/_shared/tmp/claude-s8-17/c12.out (2026-11-08)"
+    ],
+    "parameter_status_counts": {
+      "assumed": 15,
+      "derived": 16,
+      "documented": 40,
+      "measured": 32,
+      "unknown": 5
+    },
+    "synthetic": false,
+    "version": "0.3.0"
+  },
+  "python_execution_seconds": 10.0663,
+  "python_execution_seconds_simulation": 4.2146,
+  "representation_evaluated": "normalized-records",
+  "result_type": "timing_prediction",
+  "scale": "core",
+  "schema": "knc-twin.result/1",
+  "status": "ok",
+  "timestamp_utc": "2026-11-19T03:16:55Z",
+  "unsupported": []
+}

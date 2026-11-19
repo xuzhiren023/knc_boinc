@@ -1,0 +1,4 @@
+timing_prediction: ok
+predicted 488707 core cycles (488707.000 per unit) for 149791 dynamic instructions on 1 context(s); unvalidated_scenario_estimate
+result: outliers/sim-compact\result.json
+summary: outliers/sim-compact\summary.md

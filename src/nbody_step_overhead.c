@@ -10,6 +10,10 @@
  * so the team averages fork, busy, wait, sched, endidle and join add up exactly to the region wall.
  * Steps are delimited by nbOverheadStepMark() (one call before the step loop, one after each step).
  * Scopes: setup (program start to first mark), steps (first to last mark), tail (after last mark).
+ * S13-17 serial attribution: every master-thread interval outside a region (between a region return,
+ * a marker, a step mark and the next region call or marker) is charged to the current label: the last
+ * nbOverheadMark() label, or "after:<region fn>" after a region return, or "step_top" after a step
+ * mark. In the steps scope the labels add up exactly to steps wall - region wall (OVERHEAD_SERIAL).
  * Report on stderr at exit. Assumes synchronized TSCs across cores (KNC: one card clock); skew moves
  * time between fork/join and busy but cannot break the identity.
  */
@@ -56,12 +60,53 @@ static unsigned long ovMarks;
 static double ovStepMin = 1e300, ovStepMax, ovStepSum, ovStepSq;
 static struct { void (*fn)(void*); void* data; int team; } ovRegion;
 
+#define OV_LABELS 256
+typedef struct {
+    const char* name; void (*fn)(void*);
+    unsigned long calls, pendCalls; double ticks, pend;   /* committed at each step mark */
+} OvLabel;
+static OvLabel ovLabel[OV_LABELS];
+static unsigned long ovLabelOverflow;
+static const char* ovCurName = "setup";
+static void (*ovCurFn)(void*);
+static uint64_t ovBoundary;
+
+/* Charge the master's serial interval [ovBoundary, now) to the current label. Pending until the next
+ * step mark commits it, so setup (before the first mark) and tail (after the last) are not counted. */
+static void ovCharge(uint64_t now)
+{
+    if (ovMarks) {
+        unsigned h = (unsigned) ((((uintptr_t) ovCurName >> 3) ^ ((uintptr_t) ovCurFn >> 4)) % OV_LABELS), probe;
+        for (probe = 0; probe < OV_LABELS; ++probe, h = (h + 1) % OV_LABELS) {
+            OvLabel* l = &ovLabel[h];
+            if ((l->name == ovCurName && l->fn == ovCurFn) || (l->name == NULL && l->fn == NULL)) {
+                l->name = ovCurName; l->fn = ovCurFn;
+                l->pendCalls++;
+                l->pend += (double) (now - ovBoundary);
+                break;
+            }
+        }
+        if (probe == OV_LABELS)
+            ovLabelOverflow++;
+    }
+    ovBoundary = now;
+}
+
+void nbOverheadMark(const char* label)
+{
+    if (omp_get_level() > 0)            /* only the master's serial code is attributed */
+        return;
+    ovCharge(ovTicks());
+    ovCurName = label;
+    ovCurFn = NULL;
+}
+
 static void ovReport(void);
 
 __attribute__((constructor)) static void ovInit(void)
 {
     ovW0 = omp_get_wtime();
-    ovT0 = ovLastMark = ovTicks();
+    ovT0 = ovLastMark = ovBoundary = ovTicks();
 }
 
 static inline OvThread* ovSelf(void)
@@ -100,6 +145,14 @@ static void ovAdd(OvAcc* to, const OvAcc* from)
 void nbOverheadStepMark(void)
 {
     uint64_t now = ovTicks();
+    unsigned li;
+    ovCharge(now);
+    for (li = 0; li < OV_LABELS; ++li) {
+        ovLabel[li].calls += ovLabel[li].pendCalls; ovLabel[li].ticks += ovLabel[li].pend;
+        ovLabel[li].pendCalls = 0; ovLabel[li].pend = 0;
+    }
+    ovCurName = "step_top";
+    ovCurFn = NULL;
     ovCur.wall = (double) (now - ovLastMark);
     if (ovMarks == 0) {
         ovAdd(&ovSetup, &ovCur);
@@ -185,9 +238,13 @@ void __wrap_GOMP_parallel(void (*fn)(void*), void* data, unsigned nthreads, unsi
     ovRegion.data = data;
     ovRegion.team = 1;
     call = ovTicks();
+    ovCharge(call);
     __real_GOMP_parallel(ovTrampoline, NULL, nthreads, flags);
     ret = ovTicks();
     ovRecord(fn, (unsigned) ovRegion.team, call, ret);
+    ovBoundary = ret;                   /* the recording itself is charged to "after:fn" */
+    ovCurName = NULL;
+    ovCurFn = fn;
 }
 
 #define OV_WAIT(field, count, call) do { \
@@ -286,4 +343,16 @@ static void ovReport(void)
     }
     if (ovSiteOverflow)
         fprintf(stderr, "OVERHEAD_SITE_OVERFLOW regions=%lu\n", ovSiteOverflow);
+    for (i = 0; i < OV_LABELS; ++i) {
+        const OvLabel* l = &ovLabel[i];
+        if (!l->calls)
+            continue;
+        if (l->name)
+            fprintf(stderr, "OVERHEAD_SERIAL label=%s calls=%lu s=%.9f\n", l->name, l->calls, l->ticks / hz);
+        else
+            fprintf(stderr, "OVERHEAD_SERIAL label=after:%p calls=%lu s=%.9f\n", (void*) l->fn, l->calls,
+                    l->ticks / hz);
+    }
+    if (ovLabelOverflow)
+        fprintf(stderr, "OVERHEAD_SERIAL_OVERFLOW intervals=%lu\n", ovLabelOverflow);
 }

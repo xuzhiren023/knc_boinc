@@ -1,0 +1,77 @@
+{
+ "memory_default": 0,
+ "scenario": {
+  "memory": {
+   "type": "line_tracking",
+   "cold_level": "memory"
+  },
+  "branch": {
+   "type": "all_predicted"
+  }
+ },
+ "unit_of_work": {
+  "name": "one outlier pass over the 40k-steps arrays (40,000 body records, 5,000 light)",
+  "count": 1
+ },
+ "init": {
+  "registers": {
+   "rcx": "0xffffffffffffffff",
+   "r8": 5000,
+   "rdx": 0,
+   "rax": 0,
+   "r9": "0x11000000",
+   "rsi": "0x11100000",
+   "r10": "0x11200000",
+   "rbx": "0x11300000",
+   "r12": "0x11400000",
+   "r13": "0x11500000",
+   "rbp": "0x11600100",
+   "x87": [
+    2.5,
+    0.0
+   ]
+  },
+  "memory": [
+   {
+    "addr": "0x11000000",
+    "file": "use.bin"
+   },
+   {
+    "addr": "0x11100000",
+    "file": "var.bin"
+   },
+   {
+    "addr": "0x11200000",
+    "file": "ave.bin"
+   },
+   {
+    "addr": "0x11300000",
+    "file": "hist.bin"
+   },
+   {
+    "addr": "0x11400000",
+    "file": "zeros.bin"
+   },
+   {
+    "addr": "0x11500000",
+    "file": "zeros.bin"
+   },
+   {
+    "addr": "0x11600000",
+    "file": "stack.bin"
+   }
+  ]
+ },
+ "expected": {
+  "memory": [
+   {
+    "addr": "0x11400000",
+    "file": "sum_expected.bin"
+   },
+   {
+    "addr": "0x11500000",
+    "file": "sqr_expected.bin"
+   }
+  ]
+ }
+}
