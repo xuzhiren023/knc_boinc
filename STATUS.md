@@ -379,3 +379,5 @@ checkout; CLAIMED = recorded by the lead, receipts in gitignored `runs/` or `.wo
   - Receipts: docs/receipts/2026-11-19-release-combo-card-*.json.
 - Package rebuilt: card binary c3016a37..., wrapper 6f03a938... (unchanged). Installer: `dist/knc-boinc-installer-v3/`. Package smoke PASS (turn claude-turn-knc-boinc-20261119T055950620618Z).
 - Lead error: the first smoke reused a finished slot (knc_collected from 5:25 PM on 11-18), so it ran nothing. I reran it in a fresh slot. s11-card-smoke.sh now refuses a finished slot.
+
+- 2026-11-19 7:35 AM ET (lead): S13-15 merged (a673d51). Owner decision: the public x86 kit includes GCC-KNC's libknc_vmath exp/pow sources (Apache-2.0 / MIT) inside the GPL-3.0 package, as built. Shareable files: .work/S13-15/dist/milkyway-nbody-x86_64/ (exe 23d7771a…, kit 4ae2305e…). Not tested on Linux or under a real BOINC client.
