@@ -46,6 +46,14 @@ CPPFLAGS += -DNBODY_STEP_OVERHEAD=1
 STEP_OVERHEAD_WRAP := GOMP_parallel GOMP_barrier GOMP_loop_end GOMP_loop_end_nowait  GOMP_loop_nonmonotonic_dynamic_start GOMP_loop_nonmonotonic_dynamic_next GOMP_single_start GOMP_critical_start
 COMMON_LDFLAGS += $(addprefix -Wl$(comma)--wrap=,$(STEP_OVERHEAD_WRAP))
 endif
+# S13-17 Performance, off by default: remove serial work between parallel regions. Bit mask:
+# 1 walk order listed while the tree is threaded (TREE_VARIANT=5), 2 likelihood inputs read once,
+# 4 histogram per-body coordinates in parallel, 8 outlier passes over compact arrays.
+# Nothing is added to the flags unless SERIAL_GAPS is set to a non-zero value.
+SERIAL_GAPS ?= 0
+ifneq ($(filter-out 0,$(SERIAL_GAPS)),)
+CPPFLAGS += -DNBODY_SERIAL_GAPS=$(SERIAL_GAPS)
+endif
 # Independent mixed-dwarf quadrature nodes; explicitly enabled for S8 card.
 PARALLEL_QUAD ?= 0
 CPPFLAGS += -DNBODY_PARALLEL_QUAD=$(PARALLEL_QUAD)

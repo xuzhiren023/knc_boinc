@@ -1,0 +1,456 @@
+{
+  "description": "loop .L207 region from twin/s13-17/obj/nbody_mass.s (adapter from_gcc_s.py)",
+  "init": {
+    "memory": [],
+    "registers": {
+      "r10": 0,
+      "r12": 0,
+      "r13": 0,
+      "r8": 0,
+      "r9": 0,
+      "rax": 0,
+      "rbp": 0,
+      "rbx": 0,
+      "rcx": 0,
+      "rdx": 0,
+      "rsi": 0
+    },
+    "symbols": {}
+  },
+  "loop": {
+    "label": ".L207"
+  },
+  "memory_default": 0,
+  "name": "nbody_mass__nbRemoveOutliersCompact__.L207",
+  "provenance": {
+    "adapter": "from_gcc_s.py",
+    "coverage": {
+      "complete": {
+        "functional": true,
+        "isa": true,
+        "parser": true,
+        "timing": true
+      },
+      "functional_exact": 37,
+      "instructions": 37,
+      "isa_known": 37,
+      "memory_records": 15,
+      "mnemonics_unknown": [],
+      "parser_ok": 37,
+      "timing_only_or_missing": [],
+      "timing_params_known": 37,
+      "unsupported": []
+    },
+    "function": "nbRemoveOutliersCompact",
+    "live_in_registers_placeholders": [
+      "r10",
+      "r12",
+      "r13",
+      "r8",
+      "r9",
+      "rax",
+      "rbp",
+      "rbx",
+      "rcx",
+      "rdx",
+      "rsi"
+    ],
+    "loop_label": ".L207",
+    "parser_notes": [],
+    "source_file": "<outside repository: nbody_mass.s>",
+    "source_sha256": "3bdd562e24b40407a7e0f4a5cf08ccc0c11060de89e7469172cd1cdd9e39fa69",
+    "unresolved_symbols": []
+  },
+  "schema": "knc-twin.kernel/1",
+  "streams": [
+    {
+      "context": 0,
+      "instructions": [
+        {
+          "id": "L2861",
+          "label": ".L207",
+          "op": "fldl",
+          "ops": [
+            {
+              "base": "r12",
+              "index": "rdx",
+              "scale": 8
+            }
+          ],
+          "source": 2861
+        },
+        {
+          "id": "L2862",
+          "op": "fadd",
+          "ops": [
+            "st",
+            "st(1)"
+          ],
+          "source": 2862
+        },
+        {
+          "id": "L2863",
+          "op": "fstpl",
+          "ops": [
+            {
+              "base": "r12",
+              "index": "rdx",
+              "scale": 8
+            }
+          ],
+          "source": 2863
+        },
+        {
+          "id": "L2864",
+          "op": "fmul",
+          "ops": [
+            "st",
+            "st(0)"
+          ],
+          "source": 2864
+        },
+        {
+          "id": "L2865",
+          "op": "faddl",
+          "ops": [
+            {
+              "base": "r13",
+              "index": "rdx",
+              "scale": 8
+            }
+          ],
+          "source": 2865
+        },
+        {
+          "id": "L2866",
+          "op": "fstpl",
+          "ops": [
+            {
+              "base": "r13",
+              "index": "rdx",
+              "scale": 8
+            }
+          ],
+          "source": 2866
+        },
+        {
+          "id": "L2867",
+          "op": "jmp",
+          "ops": [
+            ".L162"
+          ],
+          "source": 2867
+        },
+        {
+          "id": "L2871",
+          "label": ".L212",
+          "op": "fstp",
+          "ops": [
+            "st(0)"
+          ],
+          "source": 2871
+        },
+        {
+          "id": "L2873",
+          "label": ".L162",
+          "op": "add",
+          "ops": [
+            "rcx",
+            {
+              "imm": 1
+            }
+          ],
+          "source": 2873,
+          "width": 64
+        },
+        {
+          "id": "L2874",
+          "op": "cmp",
+          "ops": [
+            "ecx",
+            "r8d"
+          ],
+          "source": 2874,
+          "width": 32
+        },
+        {
+          "id": "L2875",
+          "op": "jnb",
+          "ops": [
+            "__knc_twin_end"
+          ],
+          "source": 2875
+        },
+        {
+          "id": "L2877",
+          "label": ".L166",
+          "op": "fldl",
+          "ops": [
+            {
+              "base": "r9",
+              "index": "rcx",
+              "scale": 8
+            }
+          ],
+          "source": 2877
+        },
+        {
+          "id": "L2878",
+          "op": "ftst",
+          "ops": [],
+          "source": 2878
+        },
+        {
+          "id": "L2879",
+          "op": "fnstsw",
+          "ops": [
+            "ax"
+          ],
+          "source": 2879
+        },
+        {
+          "id": "L2880",
+          "op": "test",
+          "ops": [
+            "ah",
+            {
+              "imm": 5
+            }
+          ],
+          "source": 2880,
+          "width": 8
+        },
+        {
+          "id": "L2881",
+          "op": "jne",
+          "ops": [
+            ".L212"
+          ],
+          "source": 2881
+        },
+        {
+          "id": "L2882",
+          "op": "fnstcw",
+          "ops": [
+            {
+              "base": "rbp",
+              "disp": -82
+            }
+          ],
+          "source": 2882
+        },
+        {
+          "id": "L2883",
+          "op": "mov",
+          "ops": [
+            "ax",
+            {
+              "base": "rbp",
+              "disp": -82
+            }
+          ],
+          "source": 2883,
+          "width": 16
+        },
+        {
+          "id": "L2884",
+          "op": "or",
+          "ops": [
+            "ah",
+            {
+              "imm": 12
+            }
+          ],
+          "source": 2884,
+          "width": 8
+        },
+        {
+          "id": "L2885",
+          "op": "mov",
+          "ops": [
+            {
+              "base": "rbp",
+              "disp": -84
+            },
+            "ax"
+          ],
+          "source": 2885,
+          "width": 16
+        },
+        {
+          "id": "L2886",
+          "op": "fldcw",
+          "ops": [
+            {
+              "base": "rbp",
+              "disp": -84
+            }
+          ],
+          "source": 2886
+        },
+        {
+          "id": "L2887",
+          "op": "fistpl",
+          "ops": [
+            {
+              "base": "rbp",
+              "disp": -96
+            }
+          ],
+          "source": 2887
+        },
+        {
+          "id": "L2888",
+          "op": "fldcw",
+          "ops": [
+            {
+              "base": "rbp",
+              "disp": -82
+            }
+          ],
+          "source": 2888
+        },
+        {
+          "id": "L2889",
+          "op": "fldl",
+          "ops": [
+            {
+              "base": "rsi",
+              "index": "rcx",
+              "scale": 8
+            }
+          ],
+          "source": 2889
+        },
+        {
+          "id": "L2890",
+          "op": "mov",
+          "ops": [
+            "edx",
+            {
+              "base": "rbp",
+              "disp": -96
+            }
+          ],
+          "source": 2890,
+          "width": 32
+        },
+        {
+          "id": "L2891",
+          "op": "fldl",
+          "ops": [
+            {
+              "base": "r10",
+              "index": "rdx",
+              "scale": 8
+            }
+          ],
+          "source": 2891
+        },
+        {
+          "id": "L2892",
+          "op": "mov",
+          "ops": [
+            "rax",
+            "rdx"
+          ],
+          "source": 2892,
+          "width": 64
+        },
+        {
+          "id": "L2893",
+          "op": "fsub",
+          "ops": [
+            "st",
+            "st(1)"
+          ],
+          "source": 2893
+        },
+        {
+          "id": "L2894",
+          "op": "sal",
+          "ops": [
+            "rax",
+            {
+              "imm": 6
+            }
+          ],
+          "source": 2894,
+          "width": 64
+        },
+        {
+          "id": "L2895",
+          "op": "fabs",
+          "ops": [],
+          "source": 2895
+        },
+        {
+          "id": "L2896",
+          "op": "fldl",
+          "ops": [
+            {
+              "base": "rbx",
+              "disp": 8456,
+              "index": "rax"
+            }
+          ],
+          "source": 2896
+        },
+        {
+          "id": "L2897",
+          "op": "fmul",
+          "ops": [
+            "st",
+            "st(3)"
+          ],
+          "source": 2897
+        },
+        {
+          "id": "L2898",
+          "op": "fcompp",
+          "ops": [],
+          "source": 2898
+        },
+        {
+          "id": "L2899",
+          "op": "fnstsw",
+          "ops": [
+            "ax"
+          ],
+          "source": 2899
+        },
+        {
+          "id": "L2900",
+          "op": "test",
+          "ops": [
+            "ah",
+            {
+              "imm": 69
+            }
+          ],
+          "source": 2900,
+          "width": 8
+        },
+        {
+          "id": "L2901",
+          "op": "je",
+          "ops": [
+            ".L207"
+          ],
+          "source": 2901
+        },
+        {
+          "id": "__knc_twin_end",
+          "label": "__knc_twin_end",
+          "op": "nop",
+          "ops": [],
+          "source": 3628
+        }
+      ]
+    }
+  ],
+  "unit_of_work": {
+    "count": 1,
+    "description": "TODO: define the unit"
+  }
+}

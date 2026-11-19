@@ -31,5 +31,22 @@ static int* nbWalkOrder(const NBodyCtx* ctx, const NBodyState* st)
     if (used != st->nbody) { free(order); return NULL; }
     return order;
 }
+#ifndef NBODY_SERIAL_GAPS
+#define NBODY_SERIAL_GAPS 0
+#endif
+#if (NBODY_SERIAL_GAPS & 1) && NBODY_TREE_VARIANT == 5
+/* S13-17 Performance (SERIAL_GAPS bit 1): the order listed while the tree was threaded (nbody_tree.c),
+ * owned by the tree pool; otherwise the serial chase above. Same indices in the same order. */
+const int* nbTreeWalkOrder(const NBodyState* st);
+static int* nbWalkOrderFast(const NBodyCtx* ctx, const NBodyState* st, int* owned)
+{
+    const int* fused;
+    *owned = 1;
+    if (ctx->potentialType == EXTERNAL_POTENTIAL_CUSTOM_LUA) return NULL;
+    fused = nbTreeWalkOrder(st);
+    if (fused) { *owned = 0; return (int*) fused; }
+    return nbWalkOrder(ctx, st);
+}
+#endif
 #endif
 #endif

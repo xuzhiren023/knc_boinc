@@ -1,0 +1,223 @@
+--- a/nbody/src/nbody_grav.c
++++ b/nbody/src/nbody_grav.c
+@@ -1,4 +1,5 @@
+ #include "nbody_phase_timers.h"
++#include "nbody_step_overhead.h"
+ /*
+  *  Copyright (c) 1993, 2001 Joshua E. Barnes, Honolulu, HI.
+  *  Copyright (c) 2010-2011 Rensselaer Polytechnic Institute
+@@ -28,6 +29,7 @@
+ #include "nbody_walk_profile.h"
+ #include "nbody_walk_snapshot.h"
+ #include "nbody_walk_order.h"
++#include "nbody_serial_proof.h"
+ #include "nbody_walk_memory_proof.h"
+ #if NBODY_WALK_PACKET
+ #include "nbody_walk_packet.h"
+@@ -300,7 +302,10 @@
+ {
+     int i;
+ #if NBODY_WALK_ORDER || NBODY_WALK_PACKET
++    NB_OVERHEAD_MARK("walk_order");
+     int* nb_order = nbWalkOrder(ctx, st);
++    NB_OVERHEAD_MARK("force_setup");
++    nbWalkOrderProof(ctx, st, nb_order);
+ #endif
+ #if NBODY_WALK_PACKET
+     /* Custom Lua potentials can depend on the per-worker call sequence.
+@@ -614,7 +619,9 @@
+ 
+     if (mw_likely(ctx->criterion != Exact))
+     {
++        NB_OVERHEAD_MARK("tree_enter");
+         NB_PHASE(NB_TREE, rc = nbMakeTree(ctx, st));
++        NB_OVERHEAD_MARK("force_enter");
+         if (nbStatusIsFatal(rc))
+             return rc;
+ 
+@@ -644,6 +651,7 @@
+         nbMapForceBody_Exact(ctx, st);
+     }
+ 
++    NB_OVERHEAD_MARK("gravmap_exit");
+     if (st->potentialEvalError)
+     {
+         return NBODY_LUA_POTENTIAL_ERROR;
+--- a/nbody/src/nbody_histogram.c
++++ b/nbody/src/nbody_histogram.c
+@@ -671,6 +671,7 @@
+ }
+ 
+ /* Get normalized histogram counts and errors */
++#include "nbody_step_overhead.h"
+ static void nbNormalizeHistogram(NBodyHistogram* histogram)
+ {
+     unsigned int i, j;
+@@ -874,6 +875,7 @@
+         free(hist7);
+     }
+ 
++    NB_OVERHEAD_MARK("hist_bodies");
+     real * use_velbody   = mwCalloc(body_count, sizeof(real));
+     real * use_betabody  = mwCalloc(body_count, sizeof(real));
+     real * use_distbody  = mwCalloc(body_count, sizeof(real));
+@@ -1016,6 +1018,7 @@
+         }
+     }
+    
++    NB_OVERHEAD_MARK("hist_outliers");
+     for(int i = 0; i < 8; i++)
+         if(all->usage[i]) all->histograms[i]->totalNum = totalNum; /* Total particles in range */
+ 
+@@ -1175,6 +1178,7 @@
+         }
+     }
+     
++    NB_OVERHEAD_MARK("hist_normalize");
+     nbNormalizeHistogram(all->histograms[0]); // sets up normalized counts histogram
+ 
+     //freeing up mwcallocs (which is essentially a malloc)
+--- a/nbody/src/nbody_plain.c
++++ b/nbody/src/nbody_plain.c
+@@ -29,6 +29,7 @@
+ #include "nbody_checkpoint.h"
+ #include "nbody_mass.h"
+ #include "nbody_grav.h"
++#include "nbody_serial_proof.h"
+ 
+ #ifndef NBODY_STATIC_INTEGRATE
+ #define NBODY_STATIC_INTEGRATE 0
+@@ -181,6 +182,7 @@
+     
+     mwbool calculateLikelihood = (nbf->histogramFileName != NULL);
+     
++    NB_OVERHEAD_MARK("like_info");
+     if (calculateLikelihood || nbf->histoutFileName || nbf->printHistogram)
+     {
+         if (nbGetLikelihoodInfo(nbf, &hp, &method) || method == NBODY_INVALID_METHOD)
+@@ -196,7 +198,9 @@
+     if (calculateLikelihood)
+     {
+         
++        NB_OVERHEAD_MARK("like_create_histogram");
+         histogram = nbCreateHistogram(ctx, st, &hp);
++        NB_OVERHEAD_MARK("like_read_data");
+  
+         if (!histogram)
+         {
+@@ -225,7 +229,10 @@
+             data->histograms[0]->params.L = histogram->histograms[0]->params.L;
+             data->histograms[0]->params.LErr = histogram->histograms[0]->params.LErr;
+         }
++        NB_OVERHEAD_MARK("like_system");
+         likelihoodArray = nbSystemLikelihood(st, ctx, data, histogram, method);
++        NB_OVERHEAD_MARK("like_best");
++        nbLikelihoodProof(histogram, likelihoodArray, 11);
+         likelihood         = likelihoodArray[0];
+         likelihood_EMD     = likelihoodArray[1];
+         likelihood_Mass    = likelihoodArray[2];
+@@ -450,7 +457,9 @@
+     
+     real barTime = st->step * dt - st->previousForwardTime;
+ 
+-    NB_PHASE(NB_POSVEL, advancePosVel(st, st->nbody, dt, acc_i));   /* acc_i and acc_i1 are accelerations due to the shifting Milky Way */
++    NB_OVERHEAD_MARK("step_enter");
++    NB_PHASE(NB_POSVEL, advancePosVel(st, st->nbody, dt, acc_i));
++    NB_OVERHEAD_MARK("lmc_posvel");   /* acc_i and acc_i1 are accelerations due to the shifting Milky Way */
+     if(ctx->LMC){
+ 	acc_LMC = mw_addv(nbExtAcceleration(&ctx->pot, st->LMCpos, barTime), dynamicalFriction_LMC(&ctx->pot, st->LMCpos, st->LMCvel, ctx->LMCmass, ctx->LMCDynaFric, barTime, ctx->coulomb_log));
+         advancePosVel_LMC(st, dt, acc_LMC, acc_i);
+@@ -460,11 +469,13 @@
+     //mw_printf("LMC position: %f %f %f, LMC mass: %f, LMC scale: %f \n", X(st->LMCpos), Y(st->LMCpos), 
+     //       Z(st->LMCpos), ctx->LMCmass, ctx->LMCscale);
+     rc = nbGravMap(ctx, st);
++    NB_OVERHEAD_MARK("gravmap_return");
+     NB_PHASE(NB_VEL, advanceVelocities(st, st->nbody, dt, acc_i1));
+     if(ctx->LMC){
+ 	acc_LMC = mw_addv(nbExtAcceleration(&ctx->pot, st->LMCpos, barTime), dynamicalFriction_LMC(&ctx->pot, st->LMCpos, st->LMCvel, ctx->LMCmass, ctx->LMCDynaFric, barTime, ctx->coulomb_log));
+         advanceVelocities_LMC(st, dt, acc_LMC, acc_i1);
+     }
++    NB_OVERHEAD_MARK("step_exit");
+ 
+ //    mw_printf("(%.15f) LMC position: [%.15f,%.15f,%.15f] | ",(int)(st->step)*(ctx->timestep),X(st->LMCpos[0]),Y(st->LMCpos[0]),Z(st->LMCpos[0]));
+ //    mw_printf("LMC velocity: [%.15f,%.15f,%.15f]\n",X(st->LMCvel[0]),Y(st->LMCvel[0]),Z(st->LMCvel[0]));
+@@ -557,6 +568,7 @@
+         }
+ 
+         curStep = st->step;
++        NB_OVERHEAD_MARK("likelihood_window");
+         
+         if(curStep / Nstep >= ctx->BestLikeStart && ctx->useBestLike)
+         {
+@@ -566,9 +578,11 @@
+         if (nbStatusIsFatal(rc))   /* advance N-body system */
+             return rc;
+ 
++        NB_OVERHEAD_MARK("checkpoint");
+         rc |= nbCheckpoint(ctx, st);
+         if (nbStatusIsFatal(rc))
+             return rc;
++        NB_OVERHEAD_MARK("progress");
+         /* We report the progress at step + 1. 0 is the original
+            center of mass. */
+         nbReportProgress(ctx, st);
+--- a/nbody/src/nbody_tree.c
++++ b/nbody/src/nbody_tree.c
+@@ -1176,6 +1176,7 @@
+ }
+ #endif
+ 
++#include "nbody_step_overhead.h"
+ static NBodyStatus nbBuildTree(const NBodyCtx* ctx, NBodyState* st, int parallel, unsigned char** shape)
+ {
+     Body* p;
+@@ -1186,14 +1187,20 @@
+         st->treePool = nbTreeAlloc(sizeof(NBTreePool), 1);
+         memset(st->treePool, 0, sizeof(NBTreePool));
+     }
++    NB_OVERHEAD_MARK("tree_new");
+     NB_PHASE(NB_TREE_NEW, nbNewTree(st, t));
++    NB_OVERHEAD_MARK("tree_expand");
+     NB_PHASE(NB_TREE_EXPAND, expandBox(t, st->bodytab, st->nbody, pool));
++    NB_OVERHEAD_MARK("tree_prepare");
+     if (pool) NB_PHASE(NB_TREE_PARTITION, nbPoolPrepare(st));
+ #if NBODY_TREE_VARIANT >= 3
+     if (pool) {
+         NBTreePool* arena = st->treePool;
++        NB_OVERHEAD_MARK("tree_partition");
+         NB_PHASE(NB_TREE_PARTITION, nbBalancedPartition(st));
++        NB_OVERHEAD_MARK("tree_insert");
+         NB_PHASE(NB_TREE_INSERT, nbPoolInsert(st, arena->frontier, arena->frontierUsed));
++        NB_OVERHEAD_MARK("tree_inserted");
+ #if NBODY_TREE_IDENTITY
+         nbBalancedCounts(st);
+ #endif
+@@ -1211,6 +1218,7 @@
+     }
+     if (t->structureError) return NBODY_TREE_STRUCTURE_ERROR;
+ #if NBODY_TREE_VARIANT >= 3
++    NB_OVERHEAD_MARK("tree_moments");
+     if (pool) NB_PHASE(NB_TREE_COFM, nbBalancedMoments(ctx, t, st->treePool));
+     else
+ #endif
+@@ -1220,17 +1228,20 @@
+     nbRecordShape(t, shape);
+ #endif
+ #if NBODY_TREE_VARIANT >= 3
++    NB_OVERHEAD_MARK("tree_thread");
+     if (pool) NB_PHASE(NB_TREE_THREAD, nbBalancedThread(st->treePool));
+     else
+ #endif
+     NB_PHASE(NB_TREE_THREAD, threadTree((NBodyNode*) t->root, NULL));
+     if (ctx->useQuad) {
+ #if NBODY_TREE_VARIANT >= 3
++        NB_OVERHEAD_MARK("tree_quads");
+         if (pool) NB_PHASE(NB_TREE_QUAD, nbBalancedQuads(st->treePool));
+         else
+ #endif
+         NB_PHASE(NB_TREE_QUAD, nbQuads(t, buckets, used, parallel));
+     }
++    NB_OVERHEAD_MARK("tree_exit");
+     return NBODY_SUCCESS;
+ }
+ 

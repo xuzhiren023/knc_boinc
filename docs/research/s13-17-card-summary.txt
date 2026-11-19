@@ -1,0 +1,56 @@
+PASS release-timers: eight likelihoods exact
+PASS new-timers: eight likelihoods exact
+PASS release-overhead: eight likelihoods exact
+PASS new-overhead: eight likelihoods exact
+release-timers     post-setup   61.033 ms/step  setup    350.8 s  likelihood  172.243 ms/call x 6
+new-timers         post-setup   38.534 ms/step  setup    354.9 s  likelihood   58.099 ms/call x 6
+release-overhead   post-setup   61.817 ms/step  setup    374.7 s  likelihood  172.303 ms/call x 6
+new-overhead       post-setup   39.478 ms/step  setup    373.5 s  likelihood   59.211 ms/call x 6
+timers: 61.033 -> 38.534 ms/step (-36.9%); per real 40k task: 19.7 min saved (54644 steps, 2142 likelihood calls)
+overhead: 61.817 -> 39.478 ms/step (-36.1%); per real 40k task: 19.6 min saved (54644 steps, 2142 likelihood calls)
+SERIAL_TOTAL release-overhead serial_ms=29.107
+SERIAL release-overhead walk_order ms_per_step=16.461 calls=128 ms_per_call=16.461 share=56.6%
+SERIAL release-overhead hist_bodies ms_per_step=4.038 calls=6 ms_per_call=86.138 share=13.9%
+SERIAL release-overhead hist_outliers ms_per_step=2.267 calls=6 ms_per_call=48.361 share=7.8%
+SERIAL release-overhead like_system ms_per_step=1.272 calls=6 ms_per_call=27.132 share=4.4%
+SERIAL release-overhead after:nbParallelPartition._omp_fn.0 ms_per_step=0.901 calls=128 ms_per_call=0.901 share=3.1%
+SERIAL release-overhead after:advanceVelocities._omp_fn.0 ms_per_step=0.862 calls=128 ms_per_call=0.862 share=3.0%
+SERIAL release-overhead lmc_posvel ms_per_step=0.712 calls=128 ms_per_call=0.712 share=2.4%
+SERIAL release-overhead after:nbBalancedQuads._omp_fn.0 ms_per_step=0.596 calls=128 ms_per_call=0.596 share=2.0%
+SERIAL release-overhead after:nbBalancedMoments._omp_fn.0 ms_per_step=0.381 calls=128 ms_per_call=0.381 share=1.3%
+SERIAL release-overhead like_info ms_per_step=0.271 calls=6 ms_per_call=5.774 share=0.9%
+SERIAL release-overhead checkpoint ms_per_step=0.239 calls=128 ms_per_call=0.239 share=0.8%
+SERIAL release-overhead tree_thread ms_per_step=0.168 calls=128 ms_per_call=0.168 share=0.6%
+SERIAL release-overhead like_read_data ms_per_step=0.123 calls=6 ms_per_call=2.633 share=0.4%
+SERIAL release-overhead after:nbPoolInsert._omp_fn.0 ms_per_step=0.118 calls=128 ms_per_call=0.118 share=0.4%
+SERIAL release-overhead after:advancePosVel._omp_fn.0 ms_per_step=0.114 calls=128 ms_per_call=0.114 share=0.4%
+SERIAL release-overhead after:expandBox._omp_fn.0 ms_per_step=0.114 calls=128 ms_per_call=0.114 share=0.4%
+SERIAL release-overhead like_create_histogram ms_per_step=0.104 calls=6 ms_per_call=2.211 share=0.4%
+SERIAL release-overhead progress ms_per_step=0.089 calls=128 ms_per_call=0.089 share=0.3%
+SERIAL release-overhead tree_insert ms_per_step=0.079 calls=128 ms_per_call=0.079 share=0.3%
+SERIAL release-overhead after:nbMapForceBody._omp_fn.0 ms_per_step=0.077 calls=128 ms_per_call=0.077 share=0.3%
+SERIAL release-overhead after:nbBalancedThread._omp_fn.0 ms_per_step=0.062 calls=128 ms_per_call=0.062 share=0.2%
+SERIAL release-overhead step_top ms_per_step=0.017 calls=128 ms_per_call=0.017 share=0.1%
+SERIAL_TOTAL new-overhead serial_ms=7.293
+SERIAL new-overhead like_system ms_per_step=1.250 calls=6 ms_per_call=26.662 share=17.1%
+SERIAL new-overhead hist_outliers ms_per_step=0.889 calls=6 ms_per_call=18.966 share=12.2%
+SERIAL new-overhead after:nbParallelPartition._omp_fn.0 ms_per_step=0.885 calls=128 ms_per_call=0.885 share=12.1%
+SERIAL new-overhead after:advanceVelocities._omp_fn.0 ms_per_step=0.867 calls=128 ms_per_call=0.867 share=11.9%
+SERIAL new-overhead lmc_posvel ms_per_step=0.717 calls=128 ms_per_call=0.717 share=9.8%
+SERIAL new-overhead after:nbBalancedQuads._omp_fn.0 ms_per_step=0.593 calls=128 ms_per_call=0.593 share=8.1%
+SERIAL new-overhead tree_thread ms_per_step=0.400 calls=128 ms_per_call=0.400 share=5.5%
+SERIAL new-overhead after:nbBalancedMoments._omp_fn.0 ms_per_step=0.373 calls=128 ms_per_call=0.373 share=5.1%
+SERIAL new-overhead checkpoint ms_per_step=0.240 calls=128 ms_per_call=0.240 share=3.3%
+SERIAL new-overhead after:nbHistBodies._omp_fn.0 ms_per_step=0.222 calls=6 ms_per_call=4.744 share=3.0%
+SERIAL new-overhead after:nbPoolInsert._omp_fn.0 ms_per_step=0.117 calls=128 ms_per_call=0.117 share=1.6%
+SERIAL new-overhead after:expandBox._omp_fn.0 ms_per_step=0.112 calls=128 ms_per_call=0.112 share=1.5%
+SERIAL new-overhead after:advancePosVel._omp_fn.0 ms_per_step=0.108 calls=128 ms_per_call=0.108 share=1.5%
+SERIAL new-overhead like_create_histogram ms_per_step=0.102 calls=6 ms_per_call=2.173 share=1.4%
+SERIAL new-overhead tree_insert ms_per_step=0.081 calls=128 ms_per_call=0.081 share=1.1%
+SERIAL new-overhead after:nbMapForceBody._omp_fn.0 ms_per_step=0.068 calls=128 ms_per_call=0.068 share=0.9%
+SERIAL new-overhead after:nbBalancedThread._omp_fn.0 ms_per_step=0.062 calls=128 ms_per_call=0.062 share=0.9%
+SERIAL new-overhead progress ms_per_step=0.060 calls=128 ms_per_call=0.060 share=0.8%
+SERIAL new-overhead like_info ms_per_step=0.047 calls=6 ms_per_call=0.996 share=0.6%
+SERIAL new-overhead like_read_data ms_per_step=0.028 calls=6 ms_per_call=0.600 share=0.4%
+SERIAL new-overhead hist_bodies ms_per_step=0.017 calls=6 ms_per_call=0.358 share=0.2%
+SERIAL new-overhead step_top ms_per_step=0.015 calls=128 ms_per_call=0.015 share=0.2%

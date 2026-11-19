@@ -23,7 +23,7 @@ def fields(text):
     return {k: (v if k in ('scope', 'fn') else float(v)) for k, v in pairs}
 
 
-def check(log, reference, steps, threads=None):
+def check(log, reference, steps, threads=None, window_regions=0):
     text = Path(log).read_text(errors='replace')
     expected = likelihoods(Path(reference))
     actual = likelihoods(Path(log))
@@ -50,7 +50,8 @@ def check(log, reference, steps, threads=None):
             raise ValueError(f'{log}: {name} inconsistent times')
         if threads is not None and f['regions'] and not (1 <= f['team_avg'] <= threads):
             raise ValueError(f'{log}: {name} team {f["team_avg"]} outside 1..{threads}')
-    if st['regions'] <= 0 or st['regions'] % steps:
+    # S13-17: SERIAL_GAPS adds one region per likelihood-window step (window_regions of them).
+    if st['regions'] <= 0 or (st['regions'] - window_regions) % steps:
         raise ValueError(f'{log}: steps scope has {st["regions"]} regions for {steps} steps')
     sites = [fields(s) for s in SITE.findall(text)]
     if not sites or abs(sum(s['calls'] for s in sites) - st['regions'] - scopes['tail']['regions']) > 0:
@@ -70,9 +71,10 @@ def main():
     parser.add_argument('--reference', required=True)
     parser.add_argument('--steps', type=int, required=True)
     parser.add_argument('--threads', type=int)
+    parser.add_argument('--window-regions', type=int, default=0)
     args = parser.parse_args()
     try:
-        print(check(args.log, args.reference, args.steps, args.threads))
+        print(check(args.log, args.reference, args.steps, args.threads, args.window_regions))
     except (OSError, ValueError, KeyError) as error:
         sys.exit(f'FAIL {error}')
 

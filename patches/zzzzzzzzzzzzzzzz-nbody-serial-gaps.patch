@@ -1,0 +1,539 @@
+--- a/nbody/include/nbody_mass.h
++++ b/nbody/include/nbody_mass.h
+@@ -48,6 +48,12 @@
+ 
+ void nbRemoveOutliers(const NBodyState* st, NBodyHistogram* histogram, real * use_body, real * var, real sigma_cutoff, real sunGCdist, int histBins);
+ 
++#if defined(NBODY_SERIAL_GAPS) && (NBODY_SERIAL_GAPS & 8)
++/* S13-17 Performance (SERIAL_GAPS bit 8): nbRemoveOutliers over its compact per-body arrays only.
++ * `count` is the number of bodies not ignored, the length of use_body and var. */
++void nbRemoveOutliersCompact(NBodyHistogram* histogram, const real* use_body, const real* var, real sigma_cutoff, int histBins, unsigned int count);
++#endif
++
+ void nbRemoveMomentumOutliers(const NBodyState* st, NBodyHistogram* histogram, int* in_hist, real sigma_cutoff, real IterMax, real correction_factor, real nbody, real counts);
+ 
+ real nbLikelihood(const NBodyHistogram* data, const NBodyHistogram* histogram, int avgBins);
+--- a/nbody/src/nbody_grav.c
++++ b/nbody/src/nbody_grav.c
+@@ -303,7 +303,12 @@
+     int i;
+ #if NBODY_WALK_ORDER || NBODY_WALK_PACKET
+     NB_OVERHEAD_MARK("walk_order");
++#if (NBODY_SERIAL_GAPS & 1) && NBODY_TREE_VARIANT == 5
++    int nb_order_owned;
++    int* nb_order = nbWalkOrderFast(ctx, st, &nb_order_owned);
++#else
+     int* nb_order = nbWalkOrder(ctx, st);
++#endif
+     NB_OVERHEAD_MARK("force_setup");
+     nbWalkOrderProof(ctx, st, nb_order);
+ #endif
+@@ -500,6 +505,9 @@
+     free(nb_rows);
+ #endif
+ #if NBODY_WALK_ORDER || NBODY_WALK_PACKET
++#if (NBODY_SERIAL_GAPS & 1) && NBODY_TREE_VARIANT == 5
++    if (nb_order_owned)
++#endif
+     free(nb_order);
+ #endif
+ }
+--- a/nbody/src/nbody_histogram.c
++++ b/nbody/src/nbody_histogram.c
+@@ -671,6 +671,50 @@
+ }
+ 
+ /* Get normalized histogram counts and errors */
++#ifndef NBODY_SERIAL_GAPS
++#define NBODY_SERIAL_GAPS 0
++#endif
++#if NBODY_SERIAL_GAPS & 4
++/* S13-17 Performance (SERIAL_GAPS bit 4): per-body sky coordinates and velocities for the
++ * histogram, computed in parallel by the same out-of-line functions the serial loop calls. The
++ * serial loop then reads them; binning and every sum keep their body order. Values for bodies
++ * outside the histogram are computed and not used. The buffer is kept between calls. Dynamic chunks:
++ * ignored (dark) bodies are contiguous and the cost per light body varies. */
++/* (Placed after the file's asserts so that the default build keeps its __LINE__ values.) */
++typedef struct { real lambda, beta, vlos, location, mu_dec, mu_ra; } NBHistBody;
++
++static const NBHistBody* nbHistBodies(const NBodyCtx* ctx, const NBodyState* st, const NBHistTrig* trig)
++{
++    static NBHistBody* buffer;
++    static int capacity;
++    int i, n = st->nbody;
++    if (n > capacity) {
++        free(buffer);
++        buffer = mwMalloc((size_t) n * sizeof(*buffer));
++        capacity = n;
++    }
++#ifdef _OPENMP
++    #pragma omp parallel for schedule(dynamic, 32)
++#endif
++    for (i = 0; i < n; ++i) {
++        const Body* p = &st->bodytab[i];
++        NBHistBody* out = &buffer[i];
++        mwvector lbr;
++        if (ignoreBody(p)) continue;
++        lbr = nbXYZToLambdaBeta(trig, Pos(p), ctx->sunGCDist);
++        out->lambda = L(lbr);
++        out->beta = B(lbr);
++        out->vlos = calc_vLOS(Vel(p), Pos(p), ctx->sunGCDist);
++        out->location = calc_distance(Pos(p), ctx->sunGCDist);
++        out->mu_dec = nbVXVYVZtomuDec(Pos(p), Vel(p), ctx->sunVelx, ctx->sunVely, ctx->sunVelz,
++                                      ctx->sunGCDist, ctx->NGPdec, ctx->NGPra, ctx->lNCP);
++        out->mu_ra = nbVXVYVZtomuRA(Pos(p), Vel(p), ctx->sunVelx, ctx->sunVely, ctx->sunVelz,
++                                    ctx->sunGCDist, ctx->NGPdec, ctx->NGPra, ctx->lNCP);
++    }
++    return buffer;
++}
++#endif
++
+ #include "nbody_step_overhead.h"
+ static void nbNormalizeHistogram(NBodyHistogram* histogram)
+ {
+@@ -908,16 +952,26 @@
+     }
+ 
+ 
++#if NBODY_SERIAL_GAPS & 4
++    const NBHistBody* pre = nbHistBodies(ctx, st, &histTrig);
++    (void) lambdaBetaR;
++#endif
+     for (p = st->bodytab; p < endp; ++p)
+     {
+         /* Only include bodies in models we aren't ignoring (like dark matter) */
+         if (!ignoreBody(p))
+         {
+ 
++#if NBODY_SERIAL_GAPS & 4
++            const NBHistBody* q = &pre[p - st->bodytab];
++            lambda = q->lambda;
++            beta = q->beta;
++#else
+             /* Get the position in lbr coorinates */
+             lambdaBetaR = nbXYZToLambdaBeta(&histTrig, Pos(p), ctx->sunGCDist);
+             lambda = L(lambdaBetaR);
+             beta = B(lambdaBetaR);
++#endif
+             
+             use_betabody[ub_counter] = DEFAULT_NOT_USE;//defaulted to not use body
+             use_velbody[ub_counter] = DEFAULT_NOT_USE;//defaulted to not use body
+@@ -960,10 +1014,17 @@
+ 
+                 ++totalNum;
+                 
++#if NBODY_SERIAL_GAPS & 4
++                v_line_of_sight = q->vlos;
++                location = q->location;
++                mu_dec = q->mu_dec;
++                mu_ra = q->mu_ra;
++#else
+                 v_line_of_sight = calc_vLOS(Vel(p), Pos(p), ctx->sunGCDist);//calc the heliocentric line of sight vel
+                 location = calc_distance(Pos(p), ctx->sunGCDist);
+                 mu_dec = nbVXVYVZtomuDec(Pos(p), Vel(p), ctx->sunVelx, ctx->sunVely, ctx->sunVelz, ctx->sunGCDist, ctx->NGPdec, ctx->NGPra, ctx->lNCP);
+                 mu_ra = nbVXVYVZtomuRA(Pos(p), Vel(p), ctx->sunVelx, ctx->sunVely, ctx->sunVelz, ctx->sunGCDist, ctx->NGPdec, ctx->NGPra, ctx->lNCP);
++#endif
+ 
+ 
+                 vlos[ub_counter] = v_line_of_sight;//store the vlos's so as to not have to recalc  
+@@ -1019,6 +1080,11 @@
+     }
+    
+     NB_OVERHEAD_MARK("hist_outliers");
++#if NBODY_SERIAL_GAPS & 8
++#define NB_REMOVE_OUTLIERS(st, h, use, var, sigma, gc, bins)     nbRemoveOutliersCompact(h, use, var, sigma, bins, ub_counter)
++#else
++#define NB_REMOVE_OUTLIERS nbRemoveOutliers
++#endif
+     for(int i = 0; i < 8; i++)
+         if(all->usage[i]) all->histograms[i]->totalNum = totalNum; /* Total particles in range */
+ 
+@@ -1042,7 +1108,7 @@
+     {
+         for(unsigned int i = 0; i < IterMax; i++)
+         {
+-            nbRemoveOutliers(st, all->histograms[1], use_betabody, betas, ctx->BetaSigma, ctx->sunGCDist, nBin);
++            NB_REMOVE_OUTLIERS(st, all->histograms[1], use_betabody, betas, ctx->BetaSigma, ctx->sunGCDist, nBin);
+             nbCalcDisp(all->histograms[1], FALSE, ctx->BetaCorrect);
+         }
+     }
+@@ -1050,7 +1116,7 @@
+     {
+         for(unsigned int i = 0; i < IterMax; i++)
+         {
+-            nbRemoveOutliers(st, all->histograms[2], use_velbody, vlos, ctx->VelSigma, ctx->sunGCDist, nBin);
++            NB_REMOVE_OUTLIERS(st, all->histograms[2], use_velbody, vlos, ctx->VelSigma, ctx->sunGCDist, nBin);
+             nbCalcDisp(all->histograms[2], FALSE, ctx->VelCorrect);
+         }
+     }
+@@ -1061,7 +1127,7 @@
+     {
+         for(unsigned int i = 0; i < IterMax; i++)
+         {
+-            nbRemoveOutliers(st, all->histograms[3], use_velbody, vlos, ctx->VelSigma, ctx->sunGCDist, nBin);
++            NB_REMOVE_OUTLIERS(st, all->histograms[3], use_velbody, vlos, ctx->VelSigma, ctx->sunGCDist, nBin);
+             nbCalcDisp(all->histograms[3], FALSE, ctx->VelCorrect);
+         }
+         for (unsigned int i = 0; i < nBin; ++i)
+@@ -1085,7 +1151,7 @@
+     {
+         for(unsigned int i = 0; i < IterMax; i++)
+         {
+-            nbRemoveOutliers(st, all->histograms[4], use_betabody, betas, ctx->BetaSigma, ctx->sunGCDist, nBin);
++            NB_REMOVE_OUTLIERS(st, all->histograms[4], use_betabody, betas, ctx->BetaSigma, ctx->sunGCDist, nBin);
+             nbCalcDisp(all->histograms[4], FALSE, ctx->BetaCorrect);
+         }
+         for (unsigned int i = 0; i < nBin; ++i)
+@@ -1109,7 +1175,7 @@
+     {
+         for(unsigned int i = 0; i < IterMax; ++i)
+         {
+-            nbRemoveOutliers(st, all->histograms[5], use_distbody, distances, ctx->DistSigma, ctx->sunGCDist, nBin);
++            NB_REMOVE_OUTLIERS(st, all->histograms[5], use_distbody, distances, ctx->DistSigma, ctx->sunGCDist, nBin);
+             nbCalcDisp(all->histograms[5], FALSE, ctx->DistCorrect);
+         }
+         for (unsigned int i = 0; i < nBin; ++i)
+@@ -1133,7 +1199,7 @@
+     {
+         for(unsigned int i = 0; i < IterMax; ++i)
+         {
+-            nbRemoveOutliers(st, all->histograms[6], use_mudecbody, mu_decs, ctx->PMSigma, ctx->sunGCDist, nBin);
++            NB_REMOVE_OUTLIERS(st, all->histograms[6], use_mudecbody, mu_decs, ctx->PMSigma, ctx->sunGCDist, nBin);
+             nbCalcDisp(all->histograms[6], FALSE, ctx->PMCorrect);
+         }
+         for (unsigned int i = 0; i < nBin; ++i)
+@@ -1157,7 +1223,7 @@
+     {
+         for(unsigned int i = 0; i < IterMax; ++i)
+         {
+-            nbRemoveOutliers(st, all->histograms[7], use_murabody, mu_ras, ctx->PMSigma, ctx->sunGCDist, nBin);
++            NB_REMOVE_OUTLIERS(st, all->histograms[7], use_murabody, mu_ras, ctx->PMSigma, ctx->sunGCDist, nBin);
+             nbCalcDisp(all->histograms[7], FALSE, ctx->PMCorrect);
+         }
+         for (unsigned int i = 0; i < nBin; ++i)
+--- a/nbody/src/nbody_mass.c
++++ b/nbody/src/nbody_mass.c
+@@ -318,6 +318,65 @@
+     return distance;
+ }
+ 
++#if defined(NBODY_SERIAL_GAPS) && (NBODY_SERIAL_GAPS & 8)
++/* The same operations in the same order as nbRemoveOutliers below: that loop walks the whole body
++ * table only to skip ignored bodies while `counter` steps through the compact arrays. Here the loop
++ * runs over the compact arrays directly, so a pass reads 16 bytes per light body instead of the
++ * 96-byte body records of all bodies. */
++void nbRemoveOutliersCompact(NBodyHistogram* histogram, const real* use_body, const real* var, real sigma_cutoff, int histBins, unsigned int count)
++{
++    unsigned int Histindex;
++    HistData* histData;
++    unsigned int counter;
++
++    histData = histogram->data;
++
++    real bin_sigma, new_count, this_var;
++
++    real bin_ave[histBins];
++    real temp_sum[histBins];
++    real temp_sqr[histBins];
++    real temp_removed[histBins];
++
++    for (int indx1 = 0; indx1 < histBins; ++indx1)
++    {
++        new_count = (real) (histData[indx1].rawCount - histData[indx1].outliersRemoved);
++        bin_ave[indx1] = histData[indx1].sum / new_count;
++        temp_sum[indx1] = 0.0;
++        temp_sqr[indx1] = 0.0;
++        temp_removed[indx1] = 0.0;
++    }
++
++    for (counter = 0; counter < count; ++counter)
++    {
++        if (use_body[counter] >= 0)
++        {
++            Histindex = (int) use_body[counter];
++
++            this_var = var[counter];
++
++            bin_sigma = histData[Histindex].variable;
++
++            if(mw_fabs(bin_ave[Histindex] - this_var) < sigma_cutoff * bin_sigma)
++            {
++                temp_sum[Histindex] += this_var;
++                temp_sqr[Histindex] += this_var*this_var;
++            }
++            else
++            {
++                temp_removed[Histindex]+=1.0;
++            }
++        }
++    }
++    for (int indx2 = 0; indx2 < histBins; ++indx2)
++    {
++        histData[indx2].sum = temp_sum[indx2];
++        histData[indx2].sq_sum = temp_sqr[indx2];
++        histData[indx2].outliersRemoved = temp_removed[indx2];
++    }
++}
++#endif
++
+ /* Get the dispersion in each bin*/
+ void nbCalcDisp(NBodyHistogram* histogram, mwbool initial, real correction_factor)
+ {
+--- a/nbody/src/nbody_plain.c
++++ b/nbody/src/nbody_plain.c
+@@ -159,6 +159,58 @@
+     return NBODY_SUCCESS;
+ }
+ 
++#ifndef NBODY_SERIAL_GAPS
++#define NBODY_SERIAL_GAPS 0
++#endif
++#if NBODY_SERIAL_GAPS & 2
++/* S13-17 Performance (SERIAL_GAPS bit 2): the likelihood window used to re-run the Lua script and
++ * re-parse the data histogram file at every step. Both are inputs that do not change during a run:
++ * evaluate the script once, parse the file once, and give each step a private deep copy (the
++ * likelihood code writes into the data histogram). Failures are not cached. */
++static int nbLikelihoodInfoOnce(const NBodyFlags* nbf, HistogramParams* hp, NBodyLikelihoodMethod* method)
++{
++    static int have;
++    static HistogramParams cachedHp;
++    static NBodyLikelihoodMethod cachedMethod;
++    if (!have) {
++        if (nbGetLikelihoodInfo(nbf, &cachedHp, &cachedMethod)) return TRUE;
++        have = 1;
++    }
++    *hp = cachedHp;
++    *method = cachedMethod;
++    return FALSE;
++}
++
++static MainStruct* nbReadHistogramOnce(const char* file)
++{
++    static MainStruct* pristine;
++    static size_t outer, one;
++    MainStruct* copy;
++    int i;
++    if (!pristine) {
++        unsigned int nBin;
++        pristine = nbReadHistogram(file);
++        if (!pristine) return NULL;
++        nBin = pristine->histograms[0]->lambdaBins * pristine->histograms[0]->betaBins;
++        one = sizeof(NBodyHistogram) + nBin * sizeof(HistData);
++        outer = 8 * one;                /* the reader's allocation size */
++    }
++    copy = mwCalloc(outer, sizeof(char));
++    memcpy(copy, pristine, sizeof(MainStruct));
++    for (i = 0; i < 8; ++i) {
++        if (!pristine->histograms[i]) continue;
++        copy->histograms[i] = mwMalloc(one);
++        memcpy(copy->histograms[i], pristine->histograms[i], one);
++    }
++    return copy;
++}
++#define NB_LIKELIHOOD_INFO nbLikelihoodInfoOnce
++#define NB_READ_HISTOGRAM nbReadHistogramOnce
++#else
++#define NB_LIKELIHOOD_INFO nbGetLikelihoodInfo
++#define NB_READ_HISTOGRAM nbReadHistogram
++#endif
++
+ static inline int get_likelihood(const NBodyCtx* ctx, NBodyState* st, const NBodyFlags* nbf)
+ {
+     MainStruct* data = NULL;
+@@ -185,7 +237,7 @@
+     NB_OVERHEAD_MARK("like_info");
+     if (calculateLikelihood || nbf->histoutFileName || nbf->printHistogram)
+     {
+-        if (nbGetLikelihoodInfo(nbf, &hp, &method) || method == NBODY_INVALID_METHOD)
++        if (NB_LIKELIHOOD_INFO(nbf, &hp, &method) || method == NBODY_INVALID_METHOD)
+         {
+             /* this would normally return a print statement 
+              * but I do not want to overload the output since 
+@@ -211,7 +263,7 @@
+             return 0;
+         }
+         
+-        data = nbReadHistogram(nbf->histogramFileName);
++        data = NB_READ_HISTOGRAM(nbf->histogramFileName);
+         
+         if (!data)
+         {
+--- a/nbody/src/nbody_tree.c
++++ b/nbody/src/nbody_tree.c
+@@ -1053,9 +1053,121 @@
+         hackCofMTo(ctx, t, pool->top[i].cell, pool->top[i].size, 0);
+ }
+ 
+-static void nbBalancedThread(NBTreePool* pool)
++#ifndef NBODY_SERIAL_GAPS
++#define NBODY_SERIAL_GAPS 0
++#endif
++/* S13-17 SERIAL_GAPS bit 1: the walk's target order is produced while variant 5 threads the tree.
++ * (Placed after the file's asserts so that the default build keeps its __LINE__ values.) */
++#define NB_FUSED_ORDER ((NBODY_SERIAL_GAPS & 1) && NBODY_TREE_VARIANT == 5)
++#if NB_FUSED_ORDER
++/* One tree pool per process (st->treePool of the simulation state); its fused order, kept between
++ * steps and owned here: body indices in threaded-tree order and the frontier-root lookup. */
++static struct {
++    const NBTreePool* pool;
++    int *order, *orderOffset, orderValid;
++    NBodyCell** frontierKey;                /* open-addressing map: frontier root -> index */
++    int* frontierSlot;
++    size_t frontierHash, orderCapacity;
++} nbFused;
++
++/* Leaves of p in octant order, which is the order threadTree links them (More = first live child,
++ * Next = following live sibling). Returns the new fill count, or -1 if an index is out of range or
++ * the subtree holds more than `limit` bodies (then the caller falls back to the serial chase). */
++static int nbOrderLeaves(const NBodyNode* p, const Body* bodytab, int nbody, int* out, int used, int limit)
++{
++    int oct;
++    if (!isCell(p)) {
++        ptrdiff_t index = (const Body*) p - bodytab;
++        if (index < 0 || index >= nbody || used >= limit) return -1;
++        out[used] = (int) index;
++        return used + 1;
++    }
++    for (oct = 0; oct < NSUB && used >= 0; ++oct)
++        if (Subp(p)[oct]) used = nbOrderLeaves(Subp(p)[oct], bodytab, nbody, out, used, limit);
++    return used;
++}
++
++static size_t nbFrontierHash(const NBodyCell* c, size_t mask)
++{
++    return (size_t) (((uintptr_t) c >> 6) * 0x9E3779B97F4A7C15ull >> 17) & mask;
++}
++
++static int nbFrontierIndex(const NBodyCell* c)
++{
++    size_t mask = nbFused.frontierHash - 1, h = nbFrontierHash(c, mask);
++    while (nbFused.frontierKey[h]) {
++        if (nbFused.frontierKey[h] == c) return nbFused.frontierSlot[h];
++        h = (h + 1) & mask;
++    }
++    return -1;
++}
++
++/* Serial part, on the few cells above the frontier: give every frontier subtree its offset in the
++ * order and place bodies hanging directly off upper cells. Returns the total, or -1. */
++static int nbOrderTop(NBTreePool* pool, const NBodyNode* p, const Body* bodytab, int nbody, int used)
++{
++    int oct, f;
++    if (!isCell(p)) {
++        ptrdiff_t index = (const Body*) p - bodytab;
++        if (index < 0 || index >= nbody || used >= nbody) return -1;
++        nbFused.order[used] = (int) index;
++        return used + 1;
++    }
++    f = nbFrontierIndex((const NBodyCell*) p);
++    if (f >= 0) {
++        nbFused.orderOffset[f] = used;
++        return used + pool->frontier[f].count;
++    }
++    for (oct = 0; oct < NSUB && used >= 0; ++oct)
++        if (Subp(p)[oct]) used = nbOrderTop(pool, Subp(p)[oct], bodytab, nbody, used);
++    return used;
++}
++
++static int nbOrderPrepare(NBodyState* st, NBTreePool* pool)
+ {
++    size_t cap = 16, h;
+     int i;
++    while (cap < 2 * (size_t) pool->frontierUsed) cap *= 2;
++    if (cap > nbFused.frontierHash) {
++        free(nbFused.frontierKey); free(nbFused.frontierSlot); free(nbFused.orderOffset);
++        nbFused.frontierKey = nbTreeAlloc(cap * sizeof(*nbFused.frontierKey), 0);
++        nbFused.frontierSlot = nbTreeAlloc(cap * sizeof(*nbFused.frontierSlot), 0);
++        nbFused.orderOffset = nbTreeAlloc(cap * sizeof(*nbFused.orderOffset), 0);
++        nbFused.frontierHash = cap;
++    }
++    if (nbFused.orderCapacity < (size_t) st->nbody) {
++        free(nbFused.order);
++        nbFused.order = nbTreeAlloc(st->nbody * sizeof(*nbFused.order), 0);
++        nbFused.orderCapacity = st->nbody;
++    }
++    memset(nbFused.frontierKey, 0, nbFused.frontierHash * sizeof(*nbFused.frontierKey));
++    for (i = 0; i < pool->frontierUsed; ++i) {
++        NBodyCell* c = pool->frontier[i].cell;
++        h = nbFrontierHash(c, nbFused.frontierHash - 1);
++        while (nbFused.frontierKey[h]) h = (h + 1) & (nbFused.frontierHash - 1);
++        nbFused.frontierKey[h] = c; nbFused.frontierSlot[h] = i;
++    }
++    nbFused.pool = pool;
++    return nbOrderTop(pool, (const NBodyNode*) pool->cells, st->bodytab, st->nbody, 0) == st->nbody;
++}
++
++/* The walk order of the tree built last in st, or NULL: then the caller uses the serial chase. */
++const int* nbTreeWalkOrder(const NBodyState* st)
++{
++    const NBTreePool* pool = st->treePool;
++    return pool && pool == nbFused.pool && nbFused.orderValid && st->tree.root == (const void*) pool->cells
++        ? nbFused.order : NULL;
++}
++#endif
++
++static void nbBalancedThread(NBodyState* st, NBTreePool* pool)
++{
++    int i;
++#if NB_FUSED_ORDER
++    int bad = 0, ok;
++#else
++    (void) st;
++#endif
+ #if NBODY_TREE_VARIANT != 5
+ #ifdef _OPENMP
+     #pragma omp parallel for schedule(dynamic, 1)
+@@ -1077,15 +1189,34 @@
+         More(cell) = next;
+     }
+ #if NBODY_TREE_VARIANT == 5
++#if NB_FUSED_ORDER
++    nbFused.orderValid = 0;
++    ok = nbOrderPrepare(st, pool);      /* offsets are usable only if the top totals add up */
++#endif
+     /* Each frontier root now has its external successor. Only its own
+      * worker writes links inside that subtree, including its final spine. */
+ #ifdef _OPENMP
++#if NB_FUSED_ORDER
++    #pragma omp parallel for schedule(dynamic, 1) reduction(|:bad)
++#else
+     #pragma omp parallel for schedule(dynamic, 1)
+ #endif
++#endif
+     for (i = 0; i < pool->frontierUsed; ++i) {
+         NBodyNode* root = (NBodyNode*) pool->frontier[i].cell;
+         threadTree(root, Next(root));
++#if NB_FUSED_ORDER
++        /* The same worker lists the subtree's bodies while its nodes are in cache. */
++        if (ok) {
++            int count = pool->frontier[i].count;
++            bad |= nbOrderLeaves(root, st->bodytab, st->nbody, nbFused.order + nbFused.orderOffset[i],
++                                 0, count) != count;
++        }
++#endif
+     }
++#if NB_FUSED_ORDER
++    nbFused.orderValid = ok && !bad;
++#endif
+ #else
+     /* Local NULL successors occur exactly on the final child's spine.
+      * Patch all of them to the external successor (not just the last body).
+@@ -1187,6 +1318,9 @@
+         st->treePool = nbTreeAlloc(sizeof(NBTreePool), 1);
+         memset(st->treePool, 0, sizeof(NBTreePool));
+     }
++#if NB_FUSED_ORDER
++    nbFused.orderValid = 0;
++#endif
+     NB_OVERHEAD_MARK("tree_new");
+     NB_PHASE(NB_TREE_NEW, nbNewTree(st, t));
+     NB_OVERHEAD_MARK("tree_expand");
+@@ -1229,7 +1363,7 @@
+ #endif
+ #if NBODY_TREE_VARIANT >= 3
+     NB_OVERHEAD_MARK("tree_thread");
+-    if (pool) NB_PHASE(NB_TREE_THREAD, nbBalancedThread(st->treePool));
++    if (pool) NB_PHASE(NB_TREE_THREAD, nbBalancedThread(st, st->treePool));
+     else
+ #endif
+     NB_PHASE(NB_TREE_THREAD, threadTree((NBodyNode*) t->root, NULL));

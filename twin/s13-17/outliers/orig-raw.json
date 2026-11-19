@@ -1,0 +1,526 @@
+{
+  "description": "loop .L315 region from twin/s13-17/obj/nbody_mass.s (adapter from_gcc_s.py)",
+  "init": {
+    "memory": [],
+    "registers": {
+      "r11": 0,
+      "r12": 0,
+      "r13": 0,
+      "r14": 0,
+      "r8": 0,
+      "r9": 0,
+      "rax": 0,
+      "rbp": 0,
+      "rbx": 0,
+      "rcx": 0,
+      "rdi": 0,
+      "rdx": 0
+    },
+    "symbols": {}
+  },
+  "loop": {
+    "label": ".L315"
+  },
+  "memory_default": 0,
+  "name": "nbody_mass__nbRemoveOutliers__.L315",
+  "provenance": {
+    "adapter": "from_gcc_s.py",
+    "coverage": {
+      "complete": {
+        "functional": true,
+        "isa": true,
+        "parser": true,
+        "timing": true
+      },
+      "functional_exact": 43,
+      "instructions": 43,
+      "isa_known": 43,
+      "memory_records": 18,
+      "mnemonics_unknown": [],
+      "parser_ok": 43,
+      "timing_only_or_missing": [],
+      "timing_params_known": 43,
+      "unsupported": []
+    },
+    "function": "nbRemoveOutliers",
+    "live_in_registers_placeholders": [
+      "r11",
+      "r12",
+      "r13",
+      "r14",
+      "r8",
+      "r9",
+      "rax",
+      "rbp",
+      "rbx",
+      "rcx",
+      "rdi",
+      "rdx"
+    ],
+    "loop_label": ".L315",
+    "parser_notes": [],
+    "source_file": "<outside repository: nbody_mass.s>",
+    "source_sha256": "3bdd562e24b40407a7e0f4a5cf08ccc0c11060de89e7469172cd1cdd9e39fa69",
+    "unresolved_symbols": []
+  },
+  "schema": "knc-twin.kernel/1",
+  "streams": [
+    {
+      "context": 0,
+      "instructions": [
+        {
+          "id": "L4727",
+          "label": ".L315",
+          "op": "fldl",
+          "ops": [
+            {
+              "base": "r13",
+              "index": "rdx",
+              "scale": 8
+            }
+          ],
+          "source": 4727
+        },
+        {
+          "id": "L4728",
+          "op": "fadd",
+          "ops": [
+            "st",
+            "st(1)"
+          ],
+          "source": 4728
+        },
+        {
+          "id": "L4729",
+          "op": "fstpl",
+          "ops": [
+            {
+              "base": "r13",
+              "index": "rdx",
+              "scale": 8
+            }
+          ],
+          "source": 4729
+        },
+        {
+          "id": "L4730",
+          "op": "fmul",
+          "ops": [
+            "st",
+            "st(0)"
+          ],
+          "source": 4730
+        },
+        {
+          "id": "L4731",
+          "op": "faddl",
+          "ops": [
+            {
+              "base": "r14",
+              "index": "rdx",
+              "scale": 8
+            }
+          ],
+          "source": 4731
+        },
+        {
+          "id": "L4732",
+          "op": "fstpl",
+          "ops": [
+            {
+              "base": "r14",
+              "index": "rdx",
+              "scale": 8
+            }
+          ],
+          "source": 4732
+        },
+        {
+          "id": "L4733",
+          "op": "jmp",
+          "ops": [
+            ".L268"
+          ],
+          "source": 4733
+        },
+        {
+          "id": "L4737",
+          "label": ".L320",
+          "op": "fstp",
+          "ops": [
+            "st(0)"
+          ],
+          "source": 4737
+        },
+        {
+          "id": "L4739",
+          "label": ".L268",
+          "op": "add",
+          "ops": [
+            "ecx",
+            {
+              "imm": 1
+            }
+          ],
+          "source": 4739,
+          "width": 32
+        },
+        {
+          "id": "L4741",
+          "label": ".L267",
+          "op": "add",
+          "ops": [
+            "rbx",
+            {
+              "imm": 96
+            }
+          ],
+          "source": 4741,
+          "width": 64
+        },
+        {
+          "id": "L4742",
+          "op": "cmp",
+          "ops": [
+            "rbx",
+            "r8"
+          ],
+          "source": 4742,
+          "width": 64
+        },
+        {
+          "id": "L4743",
+          "op": "jnb",
+          "ops": [
+            "__knc_twin_end"
+          ],
+          "source": 4743
+        },
+        {
+          "id": "L4745",
+          "label": ".L259",
+          "op": "cmp",
+          "ops": [
+            {
+              "base": "rbx",
+              "disp": 48
+            },
+            {
+              "imm": 0
+            }
+          ],
+          "source": 4745,
+          "width": 16
+        },
+        {
+          "id": "L4746",
+          "op": "vprefetch1",
+          "ops": [
+            {
+              "base": "rbx",
+              "disp": 2160
+            }
+          ],
+          "source": 4746
+        },
+        {
+          "id": "L4747",
+          "op": "vprefetch0",
+          "ops": [
+            {
+              "base": "rbx",
+              "disp": 1104
+            }
+          ],
+          "source": 4747
+        },
+        {
+          "id": "L4748",
+          "op": "js",
+          "ops": [
+            ".L267"
+          ],
+          "source": 4748
+        },
+        {
+          "id": "L4749",
+          "op": "mov",
+          "ops": [
+            "esi",
+            "ecx"
+          ],
+          "source": 4749,
+          "width": 32
+        },
+        {
+          "id": "L4750",
+          "op": "fldl",
+          "ops": [
+            {
+              "base": "rdi",
+              "index": "rsi",
+              "scale": 8
+            }
+          ],
+          "source": 4750
+        },
+        {
+          "id": "L4751",
+          "op": "ftst",
+          "ops": [],
+          "source": 4751
+        },
+        {
+          "id": "L4752",
+          "op": "fnstsw",
+          "ops": [
+            "ax"
+          ],
+          "source": 4752
+        },
+        {
+          "id": "L4753",
+          "op": "test",
+          "ops": [
+            "ah",
+            {
+              "imm": 5
+            }
+          ],
+          "source": 4753,
+          "width": 8
+        },
+        {
+          "id": "L4754",
+          "op": "jne",
+          "ops": [
+            ".L320"
+          ],
+          "source": 4754
+        },
+        {
+          "id": "L4755",
+          "op": "fnstcw",
+          "ops": [
+            {
+              "base": "rbp",
+              "disp": -90
+            }
+          ],
+          "source": 4755
+        },
+        {
+          "id": "L4756",
+          "op": "mov",
+          "ops": [
+            "ax",
+            {
+              "base": "rbp",
+              "disp": -90
+            }
+          ],
+          "source": 4756,
+          "width": 16
+        },
+        {
+          "id": "L4757",
+          "op": "or",
+          "ops": [
+            "ah",
+            {
+              "imm": 12
+            }
+          ],
+          "source": 4757,
+          "width": 8
+        },
+        {
+          "id": "L4758",
+          "op": "mov",
+          "ops": [
+            {
+              "base": "rbp",
+              "disp": -92
+            },
+            "ax"
+          ],
+          "source": 4758,
+          "width": 16
+        },
+        {
+          "id": "L4759",
+          "op": "fldcw",
+          "ops": [
+            {
+              "base": "rbp",
+              "disp": -92
+            }
+          ],
+          "source": 4759
+        },
+        {
+          "id": "L4760",
+          "op": "fistpl",
+          "ops": [
+            {
+              "base": "rbp",
+              "disp": -104
+            }
+          ],
+          "source": 4760
+        },
+        {
+          "id": "L4761",
+          "op": "fldcw",
+          "ops": [
+            {
+              "base": "rbp",
+              "disp": -90
+            }
+          ],
+          "source": 4761
+        },
+        {
+          "id": "L4762",
+          "op": "fldl",
+          "ops": [
+            {
+              "base": "r9",
+              "index": "rsi",
+              "scale": 8
+            }
+          ],
+          "source": 4762
+        },
+        {
+          "id": "L4763",
+          "op": "mov",
+          "ops": [
+            "edx",
+            {
+              "base": "rbp",
+              "disp": -104
+            }
+          ],
+          "source": 4763,
+          "width": 32
+        },
+        {
+          "id": "L4764",
+          "op": "fldl",
+          "ops": [
+            {
+              "base": "r11",
+              "index": "rdx",
+              "scale": 8
+            }
+          ],
+          "source": 4764
+        },
+        {
+          "id": "L4765",
+          "op": "mov",
+          "ops": [
+            "rax",
+            "rdx"
+          ],
+          "source": 4765,
+          "width": 64
+        },
+        {
+          "id": "L4766",
+          "op": "fsub",
+          "ops": [
+            "st",
+            "st(1)"
+          ],
+          "source": 4766
+        },
+        {
+          "id": "L4767",
+          "op": "sal",
+          "ops": [
+            "rax",
+            {
+              "imm": 6
+            }
+          ],
+          "source": 4767,
+          "width": 64
+        },
+        {
+          "id": "L4768",
+          "op": "fabs",
+          "ops": [],
+          "source": 4768
+        },
+        {
+          "id": "L4769",
+          "op": "fldl",
+          "ops": [
+            {
+              "base": "r12",
+              "disp": 8456,
+              "index": "rax"
+            }
+          ],
+          "source": 4769
+        },
+        {
+          "id": "L4770",
+          "op": "fmul",
+          "ops": [
+            "st",
+            "st(3)"
+          ],
+          "source": 4770
+        },
+        {
+          "id": "L4771",
+          "op": "fcompp",
+          "ops": [],
+          "source": 4771
+        },
+        {
+          "id": "L4772",
+          "op": "fnstsw",
+          "ops": [
+            "ax"
+          ],
+          "source": 4772
+        },
+        {
+          "id": "L4773",
+          "op": "test",
+          "ops": [
+            "ah",
+            {
+              "imm": 69
+            }
+          ],
+          "source": 4773,
+          "width": 8
+        },
+        {
+          "id": "L4774",
+          "op": "je",
+          "ops": [
+            ".L315"
+          ],
+          "source": 4774
+        },
+        {
+          "id": "__knc_twin_end",
+          "label": "__knc_twin_end",
+          "op": "nop",
+          "ops": [],
+          "source": 5558
+        }
+      ]
+    }
+  ],
+  "unit_of_work": {
+    "count": 1,
+    "description": "TODO: define the unit"
+  }
+}
