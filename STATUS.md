@@ -104,6 +104,12 @@ checkout; CLAIMED = recorded by the lead, receipts in gitignored `runs/` or `.wo
   their worktrees; or (c) Claude engineers for these tickets. GCC-KNC's engineers on this host will hit the same
   Cygwin failure. Worktrees `.work/S13-01..03` exist, empty; tickets S13-02, S13-03, S13-06, S13-07, S12-01, S11-05
   are ready to dispatch: `MODEL=gpt-6.1-sol EFFORT=high TIER=priority SLOT=n bash tools/codex_run.sh <ID>`.
+- 2026-11-18 8:45 PM ET S13-07 CARD-PROVEN, LESSONS FILED AT GCC-KNC: star setup 364.7 -> 67.6 s on 40k-steps (DF_AHEAD +
+  DF_HOIST, card, bodies/likelihoods exact). GCC-KNC placed the lessons: hoisting across files -> S14-07 (LTO without
+  the linker plugin, IPA pure/const through lazy init); opaque libknc_vmath lane ABI -> S15-05 (declare simd on KNC,
+  const by-value math entries); strided 56-byte record loads -> new S15-13; scalar double off x87 -> S14-44 evidence
+  to reopen. OPEN for the owner: the knc-twin gap (`__knc_vmath_core_pow_8` not convertible, so the twin cannot time
+  the dominant setup block) belongs in the knc-twin repository, which both leads may only read.
 - 2026-11-18 5:25 PM ET FINAL INSTALLER READY: `dist/knc-boinc-installer-fast/` (owner to run). Card binary sha256 5b85d7ac...
   (gcc-knc-16.2.0-4 -O3, packet walk, tree 5; code identical to the S13-14 card-validated binary), wrapper 6f03a938...
   (S13-03 fault handling, S13-06 host checkpoints, S13-09 progress bar). Card smoke through the wrapper PASS at
