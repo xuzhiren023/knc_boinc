@@ -1,0 +1,93 @@
+--- a/nbody/src/nbody_mixeddwarf.c
++++ b/nbody/src/nbody_mixeddwarf.c
+@@ -599,12 +599,29 @@
+ static real dfb_reject(real,real,real,const Dwarf*,const Dwarf*,mwbool,dsfmt_t*);
+ static real dist_fun(real,real,const Dwarf*,const Dwarf*,mwbool);
+ #endif
++#ifndef NBODY_DF_AHEAD
++#define NBODY_DF_AHEAD 0
++#endif
++#if NBODY_DF_AHEAD
++#if !NBODY_DF_BATCH || NBODY_GEN_PROFILE
++#error DF_AHEAD requires DF_BATCH=1 and GEN_PROFILE=0
++#endif
++static int dfa_on(const Dwarf*,const Dwarf*);
++static real dfa_max(real, const Dwarf*, const Dwarf*, mwbool, real,real,real,int,real);
++static real dfa_reject(real,real,real,const Dwarf*,const Dwarf*,mwbool,dsfmt_t*);
++static void dfa_root(real,mwbool,real,dsfmt_t*);
++#endif
+ 
+ static inline real max_finder(real (*profile)(real , real , const Dwarf*, const Dwarf*, mwbool), real r, const Dwarf* comp1, const Dwarf* comp2, mwbool isDark, real a, real b, real c, int limit, real tolerance)
+ {
+ #if NBODY_DF_BATCH
+     if (dfb_active && profile == dist_fun && dfb_ready(comp1,comp2))
++    {
++#if NBODY_DF_AHEAD
++        if (dfa_on(comp1,comp2)) return dfa_max(r,comp1,comp2,isDark,a,b,c,limit,tolerance);
++#endif
+         return dfb_max(r,comp1,comp2,isDark,a,b,c,limit,tolerance);
++    }
+ #endif
+     /*this is a maxfinding routine to find the maximum of the density.
+      * It uses Golden Section Search as outlined in Numerical Recipes 3rd edition
+@@ -1169,6 +1186,9 @@
+ #if NBODY_DF_BATCH
+     dfb_rng=NULL;dfb_attempts.valid=0;
+     if(dfb_active && dfb_ready(comp1,comp2)){dfb_rng=dsfmtState;dfb_esc=v_esc;}
++#if NBODY_DF_AHEAD
++    if(dfb_rng && dfa_on(comp1,comp2)) dfa_root(r,isDark,v_esc,dsfmtState);
++#endif
+ #endif
+     GP_BEGIN(max);
+     real dist_max = max_finder(dist_fun, r, comp1, comp2, isDark, 0.0, 0.5 * v_esc, v_esc, 10, 1.0e-2);
+@@ -1178,7 +1198,12 @@
+ #endif
+ #if NBODY_DF_BATCH
+     if (dfb_active && dfb_ready(comp1,comp2))
++    {
++#if NBODY_DF_AHEAD
++        if (dfa_on(comp1,comp2)) return dfa_reject(r,v_esc,dist_max,comp1,comp2,isDark,dsfmtState);
++#endif
+         return dfb_reject(r,v_esc,dist_max,comp1,comp2,isDark,dsfmtState);
++    }
+ #endif
+     GP_BEGIN(rejection);
+     while(1)
+@@ -1271,6 +1296,10 @@
+     return vec;
+ }
+ 
++#if NBODY_DF_AHEAD
++#include "nbody_df_ahead.h"
++#endif
++
+ static int cm_correction_by_comp(real * x, real * y, real * z, real * vx, real * vy, real * vz, real * mass,
+                                                                 mwvector rShift, mwvector vShift, real comp_mass, unsigned int compStart, unsigned int compEnd)
+ {
+@@ -1757,10 +1786,16 @@
+ 
+ 
+         kncGenerationProgress(0, nbody);
++#if NBODY_DF_AHEAD
++        dfa_begin(comp1, comp2, nbody, nbody_baryon, rho_max_light, rho_max_dark, bound1, bound2);
++#endif
+         /*getting the radii and velocities for the bodies*/
+         for (i = 0; i < nbody; i++)
+         {
+             GP_BODY_START();
++#if NBODY_DF_AHEAD
++            dfa.body = i;
++#endif
+             GP_BEGIN(radius);
+             counter = 0;
+             do
+@@ -1842,6 +1877,9 @@
+         }
+ 
+ 
++#if NBODY_DF_AHEAD
++        dfa.on = 0;
++#endif
+         /* getting the center of mass and momentum correction */
+         cm_correction_by_comp(x, y, z, vx, vy, vz, masses, rShift, vShift, mass_l, 0, nbody_baryon); //corrects light component
+         cm_correction_by_comp(x, y, z, vx, vy, vz, masses, rShift, vShift, mass_d, nbody_baryon, nbody); //corrects dark component
