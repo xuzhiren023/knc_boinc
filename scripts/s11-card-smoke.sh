@@ -15,6 +15,11 @@ if [[ -e "$slot/knc_remote" || -e "$slot/knc_turn" ]]; then
     echo 'Retained smoke lease/turn: inspect or resume with scripts/run_wrapper.sh first.' >&2
     exit 2
 fi
+# A collected result would be returned without running the new package (vacuous smoke, 2026-11-19).
+if [[ -e "$slot/knc_collected" || -e "$slot/boinc_finish_called" ]]; then
+    echo "Finished smoke slot $slot: move it aside so this smoke runs the current package." >&2
+    exit 2
+fi
 mkdir -p "$slot"
 cp "$config" "$slot/knc_wrapper.cfg"
 cp workunits/core-small/params.lua "$slot/params.lua"

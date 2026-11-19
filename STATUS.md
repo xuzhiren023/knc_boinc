@@ -372,3 +372,10 @@ checkout; CLAIMED = recorded by the lead, receipts in gitignored `runs/` or `.wo
 - Never edit tools/codex_run.sh while a session runs: bash reads scripts as it goes (S2-02 exit 127).
 - Do not remove a ticket worktree before its built artifacts (dist/, runs/) are no longer needed: they are gitignored.
 - 2026-11-19 12:15 AM ET: S13-17 card-proven and merged. Card 40k-steps step 61.03 -> 38.53 ms (-36.9%), serial gaps 29.1 -> 7.3 ms per step, likelihood call 172 -> 58 ms, all eight likelihoods exact; about 19.7 min saved per real 40k task. Release adopts SERIAL_GAPS=15 (config/release.env); the shipped installer is not rebuilt yet (waits for S13-07 so the owner installs once). Lessons sent to the GCC-KNC lead (docs/gcc-knc-lessons.md).
+- 2026-11-19 1:05 AM ET: S13-07 card-proven and merged (40k-steps setup 349.8 -> 61.3 s at -O3, exact), and the release adopts DF_AHEAD=1 DF_HOIST=1 beside SERIAL_GAPS=15. The merged combination was validated on the card (turn claude-turn-knc-boinc-20261119T055235758803Z):
+  - Eight likelihoods are exact on core-small, real-steps and 40k-steps.
+  - Every body and generator state matches the x86 exact profile on 40k and 117676.
+  - 40k-steps: setup 62.7 s, 128 steps 4.94 s (7.95 s before S13-17).
+  - Receipts: docs/receipts/2026-11-19-release-combo-card-*.json.
+- Package rebuilt: card binary c3016a37..., wrapper 6f03a938... (unchanged). Installer: `dist/knc-boinc-installer-v3/`. Package smoke PASS (turn claude-turn-knc-boinc-20261119T055950620618Z).
+- Lead error: the first smoke reused a finished slot (knc_collected from 5:25 PM on 11-18), so it ran nothing. I reran it in a fresh slot. s11-card-smoke.sh now refuses a finished slot.
