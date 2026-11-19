@@ -24,11 +24,14 @@ SEEDS = list(range(34086709, 34086716))
 for seed in SEEDS:
     CASES[f'seed-{seed}'] = (f'runs/s13-setup/seed-{seed}/params.lua', HIST, '65477096', ARGS, 110000)
 S9_05 = 'd09e23bcd50852add7f7bea4f8c9e68f6d18e4d39b2a302503d4bceaad23209f'
-EXACT = '-UNBODY_DF_BATCH -DNBODY_DF_BATCH=0 -UNBODY_DF_VECTOR8 -DNBODY_DF_VECTOR8=0 -UNBODY_DF_VECTOR8_GUARD -DNBODY_DF_VECTOR8_GUARD=0'
-AHEAD = '-UNBODY_DF_AHEAD -DNBODY_DF_AHEAD=1'
+# config/release.env sets DF_AHEAD=1 DF_HOIST=1 since the S13-07 adoption: the baseline variants turn them off.
+NO_AHEAD = '-UNBODY_DF_AHEAD -DNBODY_DF_AHEAD=0 -UNBODY_DF_HOIST -DNBODY_DF_HOIST=0'
+EXACT = ('-UNBODY_DF_BATCH -DNBODY_DF_BATCH=0 -UNBODY_DF_VECTOR8 -DNBODY_DF_VECTOR8=0 -UNBODY_DF_VECTOR8_GUARD '
+         '-DNBODY_DF_VECTOR8_GUARD=0 ' + NO_AHEAD)
+AHEAD = '-UNBODY_DF_AHEAD -DNBODY_DF_AHEAD=1 -UNBODY_DF_HOIST -DNBODY_DF_HOIST=0'
 HOIST = AHEAD + ' -UNBODY_DF_HOIST -DNBODY_DF_HOIST=1'
 # Policy variants are the same source with other compile-time limits.
-VARIANTS = {'exact': EXACT, 'batch': '', 'ahead': AHEAD, 'fault': AHEAD,
+VARIANTS = {'exact': EXACT, 'batch': NO_AHEAD, 'ahead': AHEAD, 'fault': AHEAD,
             'ahead-depth1': AHEAD + ' -DDFA_DEPTH=1', 'ahead-depth4': AHEAD + ' -DDFA_DEPTH=4',
             'ahead-blind2': AHEAD + ' -DDFA_BLIND=2', 'ahead-blind1': AHEAD + ' -DDFA_BLIND=1',
             'ahead-blind8': AHEAD + ' -DDFA_BLIND=8', 'ahead-dump': AHEAD + ' -DS13_NODE_DUMP', 'ahead-class': AHEAD + ' -DS13_NODE_CLASS',

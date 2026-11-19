@@ -30,6 +30,7 @@ static void wait_file(const char* name, HANDLE process) {
 }
 #include "knc_client_scenarios.h"
 #include "knc_client_e2e.h"
+#include "x86_client_science.h"
 int main(int argc, char** argv) {
     PROCESS_INFORMATION pi = {};
     HANDLE mapping = NULL;
@@ -70,6 +71,12 @@ int main(int argc, char** argv) {
         require(write_init_data_file(f, aid)==0, "write_init_data_file"); fclose(f);
         STARTUPINFOA si = {}; si.cb=sizeof(si);
         char command[4096];
+        if (argc==4 && !strcmp(argv[3], "science")) {
+            const char* task=getenv("KNC_TASK_ARGS");
+            snprintf(command,sizeof(command),"\"%s\" %s",argv[1],task?task:"");
+            science_scenario(shm,ipc,command);
+            detach_shmem(mapping,shm); return 0;
+        }
         if (argc==4) {
             const char* task=getenv("KNC_TASK_ARGS");
             if (!strcmp(argv[3], "e2e-card") || !strcmp(argv[3], "slow-copy") || !strcmp(argv[3], "periodic-fail") || !strcmp(argv[3], "periodic-suspend") || !strcmp(argv[3], "scp-options") || !strcmp(argv[3], "cleanup-status"))

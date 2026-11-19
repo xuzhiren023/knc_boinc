@@ -21,7 +21,10 @@
 #ifndef _MILKYWAY_CONFIG_H_
 #define _MILKYWAY_CONFIG_H_
 
+/* S13-15: the x86 BOINC build (make BOINC_APP=1) sets 1 on the command line. */
+#ifndef BOINC_APPLICATION
 #define BOINC_APPLICATION 0
+#endif
 #define DOUBLEPREC 1
 #define MW_ENABLE_DEBUG 0
 

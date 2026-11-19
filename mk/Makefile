@@ -142,6 +142,13 @@ PGOFLAGS ?=
 CFLAGS := $(PGOFLAGS) $(COMMON_CFLAGS) $(TARGET_FLAGS) $(C_LANGUAGE_FLAGS)
 CFLAGS += $(CFLAGS_DF8)
 CXXFLAGS := $(PGOFLAGS) $(COMMON_CFLAGS) $(TARGET_FLAGS) $(CXX_LANGUAGE_FLAGS)
+# S13-15 Correctness/portability: extra compile flags for one build (the shareable x86 build passes
+# -ffile-prefix-map so no build-machine path is embedded). Empty by default: default flags unchanged.
+EXTRA_CFLAGS ?=
+ifneq ($(strip $(EXTRA_CFLAGS)),)
+CFLAGS += $(EXTRA_CFLAGS)
+CXXFLAGS += $(EXTRA_CFLAGS)
+endif
 # Always local scratch, even when invoked directly from a fresh checkout.
 export TMPDIR := $(shell $(TOOLCHAIN)/cygpath -am $(ROOT)/build/tmp)
 export TMP := $(TMPDIR)
@@ -219,6 +226,21 @@ $(filter $(OUT)/milkyway/src/milkyway_lua%,$(OBJECTS)): CPPFLAGS += $(MW_LUA_CPP
 -include $(OBJECTS:.o=.d)
 
 include boinc.mk
+
+# S13-15 Correctness/portability, off by default: BOINC_APP=1 builds the x86 science app as a BOINC application
+# linked against the pinned BOINC 8.2.8 API (build/boinc/libboinc_api.a), as the stock 1.96 app is. The BOINC
+# C++ glue (milkyway_boinc_util.cc) takes the library's own Cygwin/Win32 flags so APP_INIT_DATA matches its layout;
+# the C sources see only boinc_api.h's C interface. Nothing changes unless BOINC_APP=1.
+BOINC_APP ?= 0
+ifeq ($(BOINC_APP),1)
+ifneq ($(TARGET),x86)
+$(error BOINC_APP=1 is the x86 build only)
+endif
+CPPFLAGS += -DBOINC_APPLICATION=1 -I$(BOINC)/api -I$(BOINC)/lib
+$(OUT)/milkyway/src/milkyway_boinc_util.cc.o: private CPPFLAGS += $(filter-out -DHAVE_CONFIG_H,$(BOINC_CPPFLAGS))
+COMMON_LDLIBS += $(BOINC_OUT)/libboinc_api.a $(BOINC_LDLIBS)
+$(OUT)/$(PROGRAM): $(BOINC_OUT)/libboinc_api.a
+endif
 
 include graphics.mk
 
