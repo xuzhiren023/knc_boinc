@@ -381,3 +381,10 @@ checkout; CLAIMED = recorded by the lead, receipts in gitignored `runs/` or `.wo
 - Lead error: the first smoke reused a finished slot (knc_collected from 5:25 PM on 11-18), so it ran nothing. I reran it in a fresh slot. s11-card-smoke.sh now refuses a finished slot.
 
 - 2026-11-19 7:35 AM ET (lead): S13-15 merged (a673d51). Owner decision: the public x86 kit includes GCC-KNC's libknc_vmath exp/pow sources (Apache-2.0 / MIT) inside the GPL-3.0 package, as built. Shareable files: .work/S13-15/dist/milkyway-nbody-x86_64/ (exe 23d7771a…, kit 4ae2305e…). Not tested on Linux or under a real BOINC client.
+
+- 2026-11-19 11:38 AM ET (lead): FULL 40k TASK ON THE v3 RELEASE: 37.3 min wall (16:01:31Z to 16:38:51Z), against the 87.7 min baseline of 2026-11-18. That is 2.35x faster, 57% less time.
+  - Run: scripts/card-40k-bench.sh, workunits/40k task _160989 arguments (54,644 steps), through the wrapper and dist/milkyway_package (card c3016a37…, wrapper 6f03a938…), 240 threads.
+  - Ledger turn claude-turn-knc-boinc-20261119T160132599012Z, success; the window was agreed with GCC-KNC and PhiWeather.
+  - search_likelihood -45.370092407798445. There is no reference for a full 40k run, so this is timing only.
+  - The baseline was a different 40k task (_153768) whose step count may differ.
+  - Receipts: docs/receipts/2026-11-19-release-v3-card-40k-full-{stderr,bench}.txt.
