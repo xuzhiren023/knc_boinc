@@ -1,0 +1,10 @@
+PASS runs\card\s13-setup\release-fast\claude-core-small.log: eight likelihoods equal workunits\core-small\reference.txt; setup 32.75 s, post-setup 0.53 s
+PASS runs\card\s13-setup\release-fast\claude-real-steps.log: eight likelihoods equal workunits\real-steps\reference.txt; setup 163.74 s, post-setup 4.35 s
+PASS runs\card\s13-setup\release-fast\claude-40k-steps.log: eight likelihoods equal workunits\40k-steps\reference.txt; setup 349.76 s, post-setup 7.84 s
+PASS runs\card\s13-setup\hoist-fast\claude-core-small.log: eight likelihoods equal workunits\core-small\reference.txt; setup 6.06 s, post-setup 0.53 s
+PASS runs\card\s13-setup\hoist-fast\claude-real-steps.log: eight likelihoods equal workunits\real-steps\reference.txt; setup 30.36 s, post-setup 4.39 s
+PASS runs\card\s13-setup\hoist-fast\claude-40k-steps.log: eight likelihoods equal workunits\40k-steps\reference.txt; setup 61.32 s, post-setup 7.93 s
+PASS runs\card\s13-setup\hoist-fast-check\claude-40k-steps.log: 40000 bodies and 40000 generator states identical to the x86 exact scalar profile (body 5e43dc65f244ab73, rng 0d8031173e14d83f)
+40k-steps: generation-only wall 65 s (process start to exit after star setup)
+PASS runs\card\s13-setup\hoist-fast-check\claude-117676.log: 110000 bodies and 110000 generator states identical to the x86 exact scalar profile (body 94b155dc25d7b093, rng d73da1890e3f8eab)
+117676: generation-only wall 176 s (process start to exit after star setup)

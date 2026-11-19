@@ -1,0 +1,35 @@
+--- a/nbody/src/nbody_mixeddwarf.c
++++ b/nbody/src/nbody_mixeddwarf.c
+@@ -1542,6 +1542,12 @@
+ }
+ 
+ /*      DWARF GENERATION        */
++#ifndef NBODY_SETUP_HASH
++#define NBODY_SETUP_HASH 0
++#endif
++#if NBODY_SETUP_HASH
++#include "nbody_setup_hash.h"
++#endif
+ /* Instrumentation only: generation counts, no RNG or science state access. */
+ static void kncGenerationProgress(unsigned done, unsigned total)
+ {
+@@ -1874,6 +1880,9 @@
+             GP_END();
+             GP_BODY_END();
+             kncGenerationProgress(i + 1, nbody);
++#if NBODY_SETUP_HASH
++            nbSetupHashBody(prng);
++#endif
+         }
+ 
+ 
+@@ -1889,6 +1898,9 @@
+         fprintf(stderr, "DF8_GUARD inside=%llu nonfinite=%llu outside=%llu replays=%llu min_outside=%.17g\n",
+                 df8_inside, df8_nonfinite, df8_outside, df8_replays, df8_min_outside);
+ #endif
++#if NBODY_SETUP_HASH
++        nbSetupHashEnd(nbody, x, y, z, vx, vy, vz, masses);
++#endif
+         /* pushing the bodies */
+         for (i = 0; i < nbody; i++)
+         {

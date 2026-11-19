@@ -10,6 +10,51 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def check_setup_hash(log, case):
+    """Shipped build with SETUP_HASH=1 (Instrumentation): body hash and chained dSFMT state hash after star setup.
+
+    case is a key of tests/references/s13-setup.json (core-small, real-steps, 40k-steps, 117676)."""
+    text = Path(log).read_text(errors='replace')
+    reference = json.loads((ROOT / 'tests/references/s13-setup.json').read_text())[case]
+    found = re.findall(r'^SETUP_HASH bodies=(\d+) body=(\w+) rng=(\w+)$', text, re.M)
+    if len(found) != 1:
+        raise ValueError(f'{log}: expected one SETUP_HASH line, found {len(found)} (SETUP_HASH=1 build? star setup finished?)')
+    bodies, body, rng = found[0]
+    expected = (str(reference['bodies']), reference['body_hash'], reference['rng_hash'])
+    if (bodies, body, rng) != expected:
+        raise ValueError(f'{log}: bodies {bodies} body {body} rng {rng}; x86 exact profile {expected[0]} {expected[1]} {expected[2]}')
+    return f'PASS {log}: {bodies} bodies and {bodies} generator states identical to the x86 exact scalar profile (body {body}, rng {rng})'
+
+
+def check_job(job, variant):
+    """Round 2 job directory (scripts/s13-setup-card-job.sh logs): hashes for -check, likelihoods and PHASE setup otherwise."""
+    sys.path.insert(0, str(ROOT / 'tests'))
+    from test_40k_steps import likelihoods
+    job = Path(job)
+    lines = []
+    if variant.endswith('-fast-check'):
+        for case in ('40k-steps', '117676'):
+            lines.append(check_setup_hash(job / f'claude-{case}.log', case))
+            wall = re.search(r'^S13_JOB_WALL \S+ (\d+)$', (job / f'claude-{case}.log').read_text(errors='replace'), re.M)
+            lines.append(f'{case}: generation-only wall {wall[1] if wall else "?"} s (process start to exit after star setup)')
+        return lines
+    for case in ('core-small', 'real-steps', '40k-steps'):
+        log = job / f'claude-{case}.log'
+        reference = ROOT / 'workunits' / case / 'reference.txt'
+        values, expected = likelihoods(log), likelihoods(reference)
+        wrong = [f'{tag} expected {value}, got {values[tag]}' for tag, value in expected.items() if values[tag] != value]
+        if wrong:
+            raise ValueError(f'{log}: ' + ', '.join(wrong))
+        text = log.read_text(errors='replace')
+        setup = re.search(r'^PHASE setup ([\d.]+)', text, re.M)
+        whole = re.search(r'^PHASE whole_run ([\d.]+)', text, re.M)
+        if not setup or not whole:
+            raise ValueError(f'{log}: no PHASE setup / whole_run line (PHASE_TIMERS=1 build?)')
+        lines.append(f'PASS {log}: eight likelihoods equal {reference.relative_to(ROOT)}; '
+                     f'setup {float(setup[1]):.2f} s, post-setup {float(whole[1]) - float(setup[1]):.2f} s')
+    return lines
+
+
 def main(log, variant=''):
     text = Path(log).read_text(errors='replace')
     reference = json.loads((ROOT / 'tests/references/s13-setup.json').read_text())['40k-steps']
@@ -37,4 +82,13 @@ def main(log, variant=''):
 
 
 if __name__ == '__main__':
-    main(*sys.argv[1:3])
+    if sys.argv[1] in ('--setup-hash', '--job'):   # --setup-hash LOG CASE | --job DIR VARIANT
+        try:
+            if sys.argv[1] == '--setup-hash':
+                print(check_setup_hash(sys.argv[2], sys.argv[3]))
+            else:
+                print(chr(10).join(check_job(sys.argv[2], sys.argv[3])))
+        except (ValueError, KeyError, OSError) as error:
+            sys.exit(f'FAIL {error}')
+    else:
+        main(*sys.argv[1:3])

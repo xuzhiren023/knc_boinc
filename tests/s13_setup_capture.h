@@ -5,7 +5,8 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-static FILE* s13_rng_file;
+static FILE* s13_rng_file;    /* S13_RNG_TRACE: full dSFMT state after every body */
+static FILE* s13_hash_file;   /* S13_RNG_HASHES: FNV-1a 64 of that state, 8 bytes per body */
 static uint64_t s13_rng_hash = 1469598103934665603ULL;
 static uint64_t s13_fnv(uint64_t hash, const void* data, size_t bytes)
 {
@@ -27,15 +28,22 @@ static double s13_capture_start(void)
     fprintf(stderr, "S13_X87_CW=%04x worker_mismatches=%d threads=%d\n", parent, mismatch, omp_get_max_threads());
     const char* name = getenv("S13_RNG_TRACE");
     if (name && !(s13_rng_file = fopen(name, "wb"))) abort();
+    name = getenv("S13_RNG_HASHES");
+    if (name && !(s13_hash_file = fopen(name, "wb"))) abort();
     return omp_get_wtime();
 }
 static void s13_rng_body(const dsfmt_t* state)
 {
-    if (!s13_rng_file) return;   /* timing runs: no trace and no hash */
+    if (!s13_rng_file && !s13_hash_file) return;   /* timing runs: no trace and no hash */
     s13_rng_hash = s13_fnv(s13_rng_hash, state->status, sizeof(state->status));
     s13_rng_hash = s13_fnv(s13_rng_hash, &state->idx, sizeof(state->idx));
-    if (fwrite(state->status, sizeof(state->status), 1, s13_rng_file) != 1 ||
-        fwrite(&state->idx, sizeof(state->idx), 1, s13_rng_file) != 1) abort();
+    if (s13_hash_file) {
+        uint64_t one = s13_fnv(s13_fnv(1469598103934665603ULL, state->status, sizeof(state->status)),
+                               &state->idx, sizeof(state->idx));
+        if (fwrite(&one, sizeof(one), 1, s13_hash_file) != 1) abort();
+    }
+    if (s13_rng_file && (fwrite(state->status, sizeof(state->status), 1, s13_rng_file) != 1 ||
+                         fwrite(&state->idx, sizeof(state->idx), 1, s13_rng_file) != 1)) abort();
 }
 static unsigned long long s13_evaluated, s13_used, s13_waves, s13_replays, s13_hist[65];
 static double s13_wave_seconds, s13_prep_seconds, s13_sum_seconds, s13_plan_seconds, s13_t0, s13_t1, s13_t2, s13_t3;
@@ -70,9 +78,11 @@ static void s13_capture_end(double start, unsigned int count,
         if (out && fwrite(row, sizeof(real), 7, out) != 7) abort();
     }
     if (out && fclose(out)) abort();
+    int traced = s13_rng_file || s13_hash_file;
     if (s13_rng_file && fclose(s13_rng_file)) abort();
+    if (s13_hash_file && fclose(s13_hash_file)) abort();
     fprintf(stderr, "S13_BODY_HASH=%016llx bodies=%u\n", (unsigned long long)hash, count);
-    fprintf(stderr, "S13_RNG_HASH=%016llx traced=%d record_bytes=%lu\n", (unsigned long long)s13_rng_hash, s13_rng_file != NULL,
+    fprintf(stderr, "S13_RNG_HASH=%016llx traced=%d record_bytes=%lu\n", (unsigned long long)s13_rng_hash, traced,
         (unsigned long)(sizeof(((dsfmt_t*)0)->status) + sizeof(((dsfmt_t*)0)->idx)));
     fprintf(stderr, "S13_COUNTS evaluated=%llu used=%llu wasted=%llu waves=%llu replays=%llu wave_seconds=%.6f prep_seconds=%.6f sum_seconds=%.6f plan_seconds=%.6f\n",
         s13_evaluated, s13_used, s13_evaluated - s13_used, s13_waves, s13_replays, s13_wave_seconds, s13_prep_seconds, s13_sum_seconds, s13_plan_seconds);

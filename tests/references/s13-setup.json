@@ -2,19 +2,33 @@
  "core-small": {
   "bodies": 4000,
   "body_hash": "3729cdefcf416e20",
+  "rng_hash": "9e70387630860004",
   "bodies_sha256": "7117b750caad318ab42a781346ca480a9f43fa1828e0832b58ad06fc00b88b59",
+  "exact_binary_sha256": "45c24ab5f731264846f3dd2f2faee861677050cccb113516d4d3c9d01964dc78",
   "profile": "release-exact (config/release-exact.env), x86, 8 threads, generation only"
  },
  "real-steps": {
   "bodies": 20000,
   "body_hash": "f93e32b958d8639d",
+  "rng_hash": "0d3be3559ad9988a",
   "bodies_sha256": "a16a0534cb4dac7ef4ad840ceb207184e0cc2a1f66eb713fc09797b049b10a0a",
+  "exact_binary_sha256": "45c24ab5f731264846f3dd2f2faee861677050cccb113516d4d3c9d01964dc78",
   "profile": "release-exact (config/release-exact.env), x86, 8 threads, generation only"
  },
  "40k-steps": {
   "bodies": 40000,
   "body_hash": "5e43dc65f244ab73",
+  "rng_hash": "0d8031173e14d83f",
   "bodies_sha256": "82df2d7b605e3875674551eee817dad75dd51e0e9d7b3fec6f1989a91fcc6973",
+  "exact_binary_sha256": "45c24ab5f731264846f3dd2f2faee861677050cccb113516d4d3c9d01964dc78",
+  "profile": "release-exact (config/release-exact.env), x86, 8 threads, generation only"
+ },
+ "117676": {
+  "bodies": 110000,
+  "body_hash": "94b155dc25d7b093",
+  "rng_hash": "d73da1890e3f8eab",
+  "bodies_sha256": "d09e23bcd50852add7f7bea4f8c9e68f6d18e4d39b2a302503d4bceaad23209f",
+  "exact_binary_sha256": "45c24ab5f731264846f3dd2f2faee861677050cccb113516d4d3c9d01964dc78",
   "profile": "release-exact (config/release-exact.env), x86, 8 threads, generation only"
  }
 }
