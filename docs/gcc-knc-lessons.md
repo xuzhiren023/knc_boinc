@@ -79,6 +79,12 @@ TREE BUILD
 - x86 -march=native faulted (exit 2816).
 - OpenMP settings (S9-01): libgomp defaults hold (about 4% spread, single runs). DF_BATCH windows use GOMP_CPU_AFFINITY=1..240 with OMP_PROC_BIND=TRUE.
 
+S13-17 SERIAL GAPS PER STEP (card-proven 2026-11-19, sent to GCC-KNC lead 12:15 AM ET)
+Card 40k-steps, 240 threads: step 61.03 -> 38.53 ms (-36.9%); serial time 29.1 -> 7.3 ms per step; likelihood call 172 -> 58 ms; eight likelihoods exact.
+- B: a serial map over pure out-of-line functions, then an ordered serial bin reduction. Autopar refuses it even with const callees; the hand split (parallel map, serial in-order binning) took the per-body coordinate block from 86 to 0.36 ms per call. Repro: probes/s13_17_hist_map.c.
+- A: double-to-int truncation emits fnstcw/fldcw/fistpl/fldcw per element and now bounds the compact outlier loop (19 ms per call on the card). Repro: probes/s13_17_dtoi.c.
+- C: walk order built during parallel tree threading (16.5 ms per step serial chase removed); Lua and histogram file read once; outlier passes on compact arrays instead of 96-byte body records (knc-twin: 2.17 M -> 0.49 M cycles per pass).
+
 GENERAL LESSONS FOR THE COMPILER
 - Pointer-chasing loops: offer outer-loop or cross-iteration packetization with per-lane masks. Without it, every tree-style walk stays scalar.
 - Lazy-initialization callees defeat purity and CSE. Interprocedural specialization on a "ready" state, or clone-and-version, would recover it.

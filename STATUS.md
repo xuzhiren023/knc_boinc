@@ -371,3 +371,4 @@ checkout; CLAIMED = recorded by the lead, receipts in gitignored `runs/` or `.wo
 
 - Never edit tools/codex_run.sh while a session runs: bash reads scripts as it goes (S2-02 exit 127).
 - Do not remove a ticket worktree before its built artifacts (dist/, runs/) are no longer needed: they are gitignored.
+- 2026-11-19 12:15 AM ET: S13-17 card-proven and merged. Card 40k-steps step 61.03 -> 38.53 ms (-36.9%), serial gaps 29.1 -> 7.3 ms per step, likelihood call 172 -> 58 ms, all eight likelihoods exact; about 19.7 min saved per real 40k task. Release adopts SERIAL_GAPS=15 (config/release.env); the shipped installer is not rebuilt yet (waits for S13-07 so the owner installs once). Lessons sent to the GCC-KNC lead (docs/gcc-knc-lessons.md).
