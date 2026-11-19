@@ -12,6 +12,7 @@ S8-09's selected build options are explicit in `config/s8-09.env`.
 | `zzzzzzzzzz-nbody-df-guard-stats.patch` | Instrumentation | DF_STATS=0 by default. Counts guarded vector comparisons and velocity replays and records the smallest outside relative distance. |
 | `zzzzzzzzzzzz-nbody-walk-packet.patch` | Performance | WALK_PACKET=0. Eight spatial targets share a threaded walk with lane-specific opening decisions and ordered forces. |
 | `zzzzzzzzzzzzz-nbody-packet-profile.patch` | Instrumentation | WALK_PROFILE charges each packet once in worker seconds and counts visits, hits and bodies per active lane. |
+| `zzzzzzzzzzzzzz-nbody-step-overhead.patch` | Instrumentation | STEP_OVERHEAD=0 (S13-16). Two step marks in the step loop. With STEP_OVERHEAD=1 the build links the Instrumentation helper `src/nbody_step_overhead.c` and wraps libgomp entry points (`-Wl,--wrap=GOMP_*`) to split each step into region busy, fork, scheduling, barrier wait, end imbalance, join and serial gaps. Default build flags and code unchanged. |
 | `zzzzzzzzz-nbody-generation-progress.patch` | Instrumentation | KNC_WRAPPER_FILES unset: no side files; atomic setup body counts |
 | `boinc/cygwin-win32.patch` | Correctness/portability | BOINC Cygwin/Win32 API compatibility |
 | `crlibm-config-path.patch` | Correctness/portability | Handwritten configuration include path |

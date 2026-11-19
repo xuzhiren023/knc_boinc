@@ -1,0 +1,161 @@
+{
+  "artifacts": {
+    "output_dir": "C:\\Users\\xuzhi\\Documents\\knc-boinc\\.work\\S13-16\\twin\\s13-16\\posvel\\compare-nopf",
+    "result_json": "C:\\Users\\xuzhi\\Documents\\knc-boinc\\.work\\S13-16\\twin\\s13-16\\posvel\\compare-nopf\\result.json",
+    "summary_md": "C:\\Users\\xuzhi\\Documents\\knc-boinc\\.work\\S13-16\\twin\\s13-16\\posvel\\compare-nopf\\summary.md"
+  },
+  "assumptions": [
+    "baseline functional check: not_specified (its timing stands without a verified result)",
+    "candidate functional check: not_specified (its timing stands without a verified result)"
+  ],
+  "calibration_status": null,
+  "engine_version": "0.4.0",
+  "functional_check": {
+    "status": "not_run"
+  },
+  "input": {
+    "baseline": "C:\\Users\\xuzhi\\Documents\\knc-boinc\\.work\\S13-16\\twin\\s13-16\\posvel\\sim-kernel4\\result.json",
+    "baseline_hash": "f70165c12b8d34899c81fa13b77bd5c4b8b92ce05824be940e3dc4e39330c791",
+    "candidate": "C:\\Users\\xuzhi\\Documents\\knc-boinc\\.work\\S13-16\\twin\\s13-16\\posvel\\sim-kernel4-nopf\\result.json",
+    "candidate_hash": "93cc955607ad48a92d6e253d5c58574f1f27ccd30303da98c430b1fa6cb771de"
+  },
+  "invocation": {
+    "argv": [
+      "C:/Users/xuzhi/.claude/skills/knc-twin/scripts/knc_twin.py",
+      "compare",
+      "twin/s13-16/posvel/sim-kernel4/result.json",
+      "twin/s13-16/posvel/sim-kernel4-nopf/result.json",
+      "--out",
+      "twin/s13-16/posvel/compare-nopf",
+      "--force"
+    ],
+    "command": "compare",
+    "cwd": "C:\\Users\\xuzhi\\Documents\\knc-boinc\\.work\\S13-16",
+    "python": "3.12.10"
+  },
+  "limiting_constraints": [],
+  "message": "predicted_cycles_per_unit: baseline 42.0122, candidate 29.0076 (ratio 0.6905); same engine, profile and scenario",
+  "prediction": {
+    "assumptions_only_in_baseline": [],
+    "assumptions_only_in_candidate": [],
+    "baseline_status": "ok",
+    "candidate_status": "ok",
+    "compatible": true,
+    "metrics": [
+      {
+        "baseline": 27560,
+        "candidate": 19029,
+        "delta": -8531,
+        "metric": "predicted_cycles",
+        "ratio_candidate_over_baseline": 0.6904571843251088
+      },
+      {
+        "baseline": 42.01219512195122,
+        "candidate": 29.007621951219512,
+        "delta": -13.00457317073171,
+        "metric": "predicted_cycles_per_unit",
+        "ratio_candidate_over_baseline": 0.6904571843251088
+      },
+      {
+        "baseline": 27560,
+        "candidate": 19029,
+        "delta": -8531,
+        "metric": "issue_span_cycles",
+        "ratio_candidate_over_baseline": 0.6904571843251088
+      },
+      {
+        "baseline": 28212,
+        "candidate": 19684,
+        "delta": -8528,
+        "metric": "dynamic_instructions",
+        "ratio_candidate_over_baseline": 0.6977172834254927
+      },
+      {
+        "baseline": 27556,
+        "candidate": 19028,
+        "delta": -8528,
+        "metric": "issue_events",
+        "ratio_candidate_over_baseline": 0.6905211206270867
+      },
+      {
+        "baseline": 0.9999,
+        "candidate": 0.9999,
+        "delta": 0.0,
+        "metric": "core_issue_utilization",
+        "ratio_candidate_over_baseline": 1.0
+      },
+      {
+        "baseline": 0.0465,
+        "candidate": 0.0667,
+        "delta": 0.020199999999999996,
+        "metric": "pair_fraction",
+        "ratio_candidate_over_baseline": 1.4344086021505376
+      }
+    ],
+    "result_class": {
+      "baseline": "unvalidated_scenario_estimate",
+      "candidate": "unvalidated_scenario_estimate",
+      "note": "a ranking between two unvalidated estimates is itself unvalidated; see the held-out ranking reliability in references/validation.md"
+    },
+    "scenarios": [
+      {
+        "baseline": 27560,
+        "candidate": 19029,
+        "delta": -8531,
+        "metric": "predicted_cycles",
+        "ratio_candidate_over_baseline": 0.6904571843251088
+      },
+      {
+        "baseline": 42.01219512195122,
+        "candidate": 29.007621951219512,
+        "delta": -13.00457317073171,
+        "metric": "predicted_cycles_per_unit",
+        "ratio_candidate_over_baseline": 0.6904571843251088
+      },
+      {
+        "baseline": 27560,
+        "candidate": 19029,
+        "delta": -8531,
+        "metric": "issue_span_cycles",
+        "ratio_candidate_over_baseline": 0.6904571843251088
+      },
+      {
+        "baseline": 28212,
+        "candidate": 19684,
+        "delta": -8528,
+        "metric": "dynamic_instructions",
+        "ratio_candidate_over_baseline": 0.6977172834254927
+      },
+      {
+        "baseline": 27556,
+        "candidate": 19028,
+        "delta": -8528,
+        "metric": "issue_events",
+        "ratio_candidate_over_baseline": 0.6905211206270867
+      },
+      {
+        "baseline": 0.9999,
+        "candidate": 0.9999,
+        "delta": 0.0,
+        "metric": "core_issue_utilization",
+        "ratio_candidate_over_baseline": 1.0
+      },
+      {
+        "baseline": 0.0465,
+        "candidate": 0.0667,
+        "delta": 0.020199999999999996,
+        "metric": "pair_fraction",
+        "ratio_candidate_over_baseline": 1.4344086021505376
+      }
+    ]
+  },
+  "profile": null,
+  "python_execution_seconds": 0.012,
+  "representation_evaluated": null,
+  "result_type": "comparison",
+  "scale": null,
+  "schema": "knc-twin.result/1",
+  "status": "ok",
+  "timestamp_utc": "2026-11-19T01:38:52Z",
+  "unsupported": []
+}

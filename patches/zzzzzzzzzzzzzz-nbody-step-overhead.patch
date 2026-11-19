@@ -1,0 +1,24 @@
+--- a/nbody/src/nbody_plain.c
++++ b/nbody/src/nbody_plain.c
+@@ -1,4 +1,5 @@
+ #include "nbody_phase_timers.h"
++#include "nbody_step_overhead.h"
+ /*
+  * Copyright (c) 2010-2011 Matthew Arsenault
+  * Copyright (c) 2010-2011 Rensselaer Polytechnic Institute
+@@ -528,6 +529,7 @@
+     }
+     #pragma GCC diagnostic pop
+     nbPhaseSetupDone();
++    NB_OVERHEAD_STEP();
+     while (st->step < ctx->nStep)
+     {
+         #ifdef NBODY_BLENDER_OUTPUT
+@@ -570,6 +572,7 @@
+         /* We report the progress at step + 1. 0 is the original
+            center of mass. */
+         nbReportProgress(ctx, st);
++        NB_OVERHEAD_STEP();
+         //nbUpdateDisplayedBodies(ctx, st);
+     }
+     

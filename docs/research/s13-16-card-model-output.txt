@@ -1,0 +1,44 @@
+1. Step split (ms per step; runtime = fork + scheduling calls + join)
+variant  step   busy  runtime  wait  endidle serial regions barriers setup_s
+t240     60.32  23.83   3.082  2.280  2.062 29.067    9.0    54.0    369.9
+t120     66.30  32.20   1.664  2.078  1.576 28.779    9.0    54.0    303.4
+t60      85.39  53.35   1.003  2.036  1.220 27.787    9.0    51.1    354.9
+
+2. t240 by region family (ms per step)
+force        regions/step  1.00 wall  24.522 busy  22.257 runtime  0.366 wait  0.000 endidle  1.899
+tree         regions/step  6.00 wall   5.879 busy   1.425 runtime  2.052 wait  2.280 endidle  0.122
+integration  regions/step  2.00 wall   0.851 busy   0.145 runtime  0.665 wait  0.000 endidle  0.040
+
+3. libgomp micro (us per construct, median of 7)
+construct                               h120/active    h120/default    h120/passive     t120/active    t120/default    t120/passive     t240/active    t240/default    t240/passive      t60/active     t60/default     t60/passive
+serial_chain_before_team                    1133.74         1133.75         1133.74         1133.74         1133.75         1133.75         1133.75         1133.74         1133.74         1133.74         1133.74         1133.74
+serial_loop_n40000                           198.25          194.99          191.84          193.09          189.44          194.47          196.30          195.65          195.47          189.76          189.76          194.69
+parallel_empty                               153.21          149.92         3985.86          148.78          154.18         4215.09          322.56          310.77         7875.77           80.31           77.26         2339.03
+parallel_for_static_n40000                   157.71          159.99         3994.37          162.66          165.96         3998.73          321.58          310.28         7667.23           87.73           89.42         2087.17
+parallel_for_dynamic4_n40000                 522.27          482.41         3924.72         1086.40         1058.18         4080.63          780.65          774.75         7905.77         1993.76         1980.31         2337.91
+parallel_for_guided4_n40000                 2231.24         2023.75         3655.49         6513.96         6271.23         3143.05        11389.18        11453.74         6448.81         3815.93         3761.49         1934.30
+parallel_for_dynamic1_n240                   165.94          166.49         3851.39          175.58          177.56         4029.49          342.11          332.44         7642.19          126.15          128.07         2095.27
+parallel_for_reduction_max_n40000            174.74          180.59         3971.11          170.07          172.18         3972.09          340.34          335.31         7707.63           99.21          100.09         2075.68
+barrier                                        5.97            5.71          380.73           11.34           12.37          379.33           12.93           11.62          803.25           13.01           12.05          213.48
+for_static_n40000_in_region                    8.43            8.39          415.00           13.05           14.07          450.65           14.35           13.13          825.14           15.21           14.51          321.89
+for_dynamic4_n40000_in_region                452.11          450.08          564.92          938.53          940.63          971.14          486.61          476.70          849.27         1861.92         1853.40         1862.00
+single_in_region                               8.45            8.70          389.01           12.35           13.02          412.53           13.60           12.93          727.70           14.45           14.34          274.43
+critical_in_region                           229.56          225.96           15.55          328.25          336.44           19.73          783.36          824.87           33.05          120.62          120.26           10.72
+for_static_nowait_n40000_in_region             2.56            2.48            2.78            2.00            1.91            2.31            1.69            1.68            2.81            2.92            2.86            3.21
+region_after_gap_100us                       154.57          150.62         3885.82          148.73          152.01         4042.69          323.72          309.88         8032.32           80.67           76.08         2057.61
+region_after_gap_1ms                         153.13          152.94         3898.63          152.93          152.55         4074.38          320.62          311.80         8008.34           78.81           73.35         2031.89
+region_after_gap_10ms                        152.28          154.17         3866.24          153.45          158.64         3993.75          321.80          309.19         8009.03           86.05           73.38         2059.75
+region_after_gap_300ms                       151.42         2119.85         4311.56          225.76         3231.27         4534.84          312.45         4121.95         9250.17          127.82         2840.28         3075.10
+serial_chain_after_region                   1057.03         1056.95          972.76          982.68          982.53         1007.06         1053.03         1056.71          974.62          972.22          972.20          974.05
+
+4. Task predictions (minutes; results/day on the card)
+1 x 240 threads                    40k   63.7 min ( 22.6/day)   110k   21.5 min ( 67.0/day)
+1 x 120 threads (whole card)       40k   64.6 min ( 22.3/day)   110k   18.9 min ( 76.2/day)
+1 x 60 threads (whole card)        40k   79.1 min ( 18.2/day)   110k   22.7 min ( 63.5/day)
+
+5. Shares of the 240-thread step (rank for the next speed tickets)
+serial gaps between regions         29.067 ms   48.2%   26.5 min per 40k task (per-step fixed)
+busy (useful region work)           23.827 ms   39.5%   16.0 min per 40k task (scales with walk)
+OpenMP runtime fork/sched/join       3.082 ms    5.1%    2.8 min per 40k task (per-step fixed)
+barrier wait inside regions          2.280 ms    3.8%    2.1 min per 40k task (per-step fixed)
+end-of-region imbalance              2.062 ms    3.4%    1.4 min per 40k task (scales with walk)

@@ -1,0 +1,11 @@
+{
+ "schema": "knc-twin.analytic-params/1",
+ "description": "S13-16 advancePosVel region at 240 threads: 40000 bodies, body 96 B read-modify-write plus 32 B acceleration read, per-core cycles per body from the 4-context core simulation (sim-kernel4, L1 scenario), one join barrier",
+ "units": 40000,
+ "bytes_per_unit": 128,
+ "traffic_type": "read_modify_write",
+ "per_core_cycles_per_unit": 42.0122,
+ "barriers": 1,
+ "barrier_kind": "counter",
+ "imbalance_factor": 1.0
+}
