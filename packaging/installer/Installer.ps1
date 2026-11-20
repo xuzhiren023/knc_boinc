@@ -2,10 +2,13 @@
 param(
     [ValidateSet('Install','Uninstall','Restore')][string]$Action = 'Install',
     [string]$BackupPath = '',
-    [string]$TestRoot = ''
+    [string]$TestRoot = '',
+    # The card's provisioned ssh_host_ed25519_key.pub (docs/card-host-key.md); the form asks too.
+    [string]$HostKeyPub = ''
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Check-Package.ps1')
+. (Join-Path $PSScriptRoot 'Host-Key.ps1')
 $Brand = 'knc-boinc-installer-v1'
 $Marker = '.knc-boinc-install.json'
 $script:Stopped = $false
@@ -13,6 +16,7 @@ $script:Backup = ''
 $script:Mutation = $false
 $script:Control = @{}
 $script:Log = ''
+$script:Notice = ''
 function Write-Log($Message) { Add-Content -LiteralPath $script:Log -Value ((Get-Date -Format o) + ' ' + $Message) -Encoding UTF8 }
 function Tell($Message, $ErrorDialog = $false) {
     Write-Log $Message
@@ -132,7 +136,11 @@ function Check-Ownership {
         $manifest = New-Object Xml.XmlDocument; $manifest.XmlResolver = $null
         $manifest.Load((Join-Path $Project 'app_info.xml'))
         $expected = @('app_info.xml','app_config.xml','knc_wrapper.cfg') + @($manifest.SelectNodes('/app_info/file_info/name') | ForEach-Object { $_.InnerText })
-        if (@($owner.Files).Count -ne $expected.Count -or @(Compare-Object $expected @($owner.Files) -CaseSensitive).Count) { throw 'Foreign installation inventory; nothing changed.' }
+        # Installs before S13-08 recorded no host-key pin.
+        $fits = foreach ($inventory in @(,$expected) + @(,($expected + @($PinName)))) {
+            @($owner.Files).Count -eq $inventory.Count -and -not @(Compare-Object $inventory @($owner.Files) -CaseSensitive).Count
+        }
+        if ($fits -notcontains $true) { throw 'Foreign installation inventory; nothing changed.' }
     }
     return $owner
 }
@@ -140,7 +148,7 @@ function Choose-Settings {
     $defaults = @{
         Data='C:\ProgramData\BOINC'; Boinc=(Join-Path $env:ProgramFiles 'BOINC');
         host='192.168.1.100'; user='root'; ssh_key=(Join-Path $env:USERPROFILE '.ssh\xeon_phi_rsa');
-        known_hosts='C:\Users\xuzhi\Documents\gcc_knc\.work\_state\card\known_hosts';
+        host_key_pub=$HostKeyPub;
         remote_base='/tmp/claude/claude-knc-boinc'
         booking_ledger=(Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'card-coordination\jobs.jsonl')
     }
@@ -150,21 +158,21 @@ function Choose-Settings {
     $form = New-Object Windows.Forms.Form
     $form.Text = "KNC BOINC - $Action"; $form.Width = 760; $form.Height = 450; $form.StartPosition = 'CenterScreen'
     $fields = @{}; $y = 18
-    foreach ($name in @('Data','Boinc','host','user','ssh_key','known_hosts','remote_base','booking_ledger')) {
+    foreach ($name in @('Data','Boinc','host','user','ssh_key','host_key_pub','remote_base','booking_ledger')) {
         $label = New-Object Windows.Forms.Label; $label.Text = $name; $label.Left = 12; $label.Top = $y + 4; $label.Width = 100
         $box = New-Object Windows.Forms.TextBox; $box.Left = 120; $box.Top = $y; $box.Width = 600; $box.Text = $defaults[$name]
         $fields[$name] = $box; $form.Controls.Add($label); $form.Controls.Add($box); $y += 37
     }
-    $hint = New-Object Windows.Forms.Label; $hint.Text = 'Update keeps the installed wrapper config; card fields apply to first install only.'
-    $hint.Left = 12; $hint.Top = $y; $hint.Width = 710; $form.Controls.Add($hint)
-    $ok = New-Object Windows.Forms.Button; $ok.Text = 'Continue'; $ok.Left = 520; $ok.Top = $y + 30; $ok.DialogResult = 'OK'
-    $cancel = New-Object Windows.Forms.Button; $cancel.Text = 'Cancel'; $cancel.Left = 630; $cancel.Top = $y + 30; $cancel.DialogResult = 'Cancel'
+    $hint = New-Object Windows.Forms.Label; $hint.Text = 'host_key_pub: the card''s provisioned ssh_host_ed25519_key.pub (docs/card-host-key.md). Update keeps the wrapper config except known_hosts=; other card fields apply to first install only.'
+    $hint.Left = 12; $hint.Top = $y; $hint.Width = 710; $hint.Height = 32; $form.Controls.Add($hint)
+    $ok = New-Object Windows.Forms.Button; $ok.Text = 'Continue'; $ok.Left = 520; $ok.Top = $y + 36; $ok.DialogResult = 'OK'
+    $cancel = New-Object Windows.Forms.Button; $cancel.Text = 'Cancel'; $cancel.Left = 630; $cancel.Top = $y + 36; $cancel.DialogResult = 'Cancel'
     $form.Controls.Add($ok); $form.Controls.Add($cancel); $form.AcceptButton = $ok; $form.CancelButton = $cancel
     if ($form.ShowDialog() -ne 'OK') { $form.Dispose(); return $null }
     foreach ($name in $fields.Keys) { $defaults[$name] = $fields[$name].Text.Trim() }
     $form.Dispose(); return $defaults
 }
-function Check-Card($Config) {
+function Check-Card($Config, $PinLine) {
     $cfg = @{}
     foreach ($line in ($Config -split "`r?`n")) {
         if ($line -match '^\s*([A-Za-z_][A-Za-z_0-9]*)\s*=(.*)$') { $cfg[$matches[1]] = $matches[2].Trim() }
@@ -199,15 +207,28 @@ function Check-Card($Config) {
         Write-Log "Verified writable booking_ledger: $ledger"
     }
     if ($TestRoot) { Write-Log 'TEST: card prerequisite adapter'; return }
-    foreach ($key in @('ssh_key','known_hosts','ssh_path','scp_path')) {
+    foreach ($key in @('ssh_key','ssh_path','scp_path')) {
         if (-not (Test-Path -LiteralPath $cfg[$key] -PathType Leaf)) { throw "Not found: $key = $($cfg[$key])" }
     }
     if ($cfg.host -notmatch '^[A-Za-z0-9][A-Za-z0-9.:-]*$' -or $cfg.user -notmatch '^[A-Za-z0-9_][A-Za-z0-9_.-]*$') { throw 'Invalid SSH host/user' }
-    $args = @('-F','NUL','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10',
-        '-o','ConnectionAttempts=1','-o',('UserKnownHostsFile="' + $cfg.known_hosts + '"'),'-i',$cfg.ssh_key,
-        ($cfg.user + '@' + $cfg.host),'uname -m')
-    $output = & $cfg.ssh_path @args 2>&1
-    $code = $LASTEXITCODE
+    # Check the new pin before it is installed, with the wrapper's host-key options.
+    $staged = Join-Path $LogRoot ('knc_known_hosts.check-' + [guid]::NewGuid().ToString('N'))
+    [IO.File]::WriteAllText($staged, $PinLine + "`n")
+    try {
+        $args = @('-F','NUL','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10',
+            '-o','ConnectionAttempts=1','-o','GlobalKnownHostsFile=none','-o','KnownHostsCommand=none',
+            '-o','HostKeyAlgorithms=ssh-ed25519','-o','UpdateHostKeys=no',
+            '-o',('UserKnownHostsFile="' + $staged + '"'),'-i',$cfg.ssh_key,
+            ($cfg.user + '@' + $cfg.host),'uname -m')
+        # PowerShell 5.1 turns a native program's stderr into an error record; with Stop it
+        # would throw ssh's first stderr line before our own diagnosis.
+        $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        try { $output = @(& $cfg.ssh_path @args 2>&1 | ForEach-Object { "$_" }); $code = $LASTEXITCODE }
+        finally { $ErrorActionPreference = $saved }
+    } finally { Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue }
+    if (($output -join "`n") -match 'Host key verification failed') {
+        throw "The card's host key does not match the pinned key ($PinLine). Give the card's provisioned ssh_host_ed25519_key.pub; see docs/card-host-key.md."
+    }
     Write-Log ("SSH exit $code : " + ($output -join ' '))
     if ($code -ne 0 -or ($output -join "`n").Trim() -ne 'k1om') { throw 'Card check failed (expected k1om). Check SSH key and known_hosts permissions for the BOINC login.' }
 }
@@ -227,9 +248,11 @@ function Stop-Boinc {
             $rpcArgs = @('--host','localhost')
             if ($password) { $rpcArgs += @('--passwd', $password) }
             $rpcArgs += '--quit'
-            $output = & (Join-Path $Boinc 'boinccmd.exe') @rpcArgs 2>&1
-            Write-Log ("boinccmd exit $LASTEXITCODE : " + ($output -join ' '))
-            if ($LASTEXITCODE -ne 0) { throw 'BOINC refused graceful shutdown. Check RPC access; no files changed.' }
+            $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+            try { $output = @(& (Join-Path $Boinc 'boinccmd.exe') @rpcArgs 2>&1 | ForEach-Object { "$_" }); $code = $LASTEXITCODE }
+            finally { $ErrorActionPreference = $saved }
+            Write-Log ("boinccmd exit $code : " + ($output -join ' '))
+            if ($code -ne 0) { throw 'BOINC refused graceful shutdown. Check RPC access; no files changed.' }
         } finally { Pop-Location }
         $deadline = (Get-Date).AddSeconds(90)
         while (Get-Process -Name boinc -ErrorAction SilentlyContinue) {
@@ -334,12 +357,12 @@ try {
         $cfgPath = Join-Path $Project 'knc_wrapper.cfg'
         if ($owner -and (Test-Path -LiteralPath $cfgPath)) { $config = [IO.File]::ReadAllText($cfgPath) }
         else {
-            if ($TestRoot) { $settings = @{host='fake-card';user='fixture';ssh_key='fake-key';known_hosts='fake-hosts';remote_base='/tmp/test';booking_ledger=(Join-Path $TestRoot 'card-coordination\jobs.jsonl')} }
+            if ($TestRoot) { $settings = @{host='192.168.1.100';user='fixture';ssh_key='fake-key';remote_base='/tmp/test';booking_ledger=(Join-Path $TestRoot 'card-coordination\jobs.jsonl')} }
             $config = @"
 host=$($settings.host)
 user=$($settings.user)
 ssh_key=$($settings.ssh_key)
-known_hosts=$($settings.known_hosts)
+known_hosts=
 ssh_path=$env:WINDIR/System32/OpenSSH/ssh.exe
 scp_path=$env:WINDIR/System32/OpenSSH/scp.exe
 remote_base=$($settings.remote_base)
@@ -357,7 +380,30 @@ host_checkpoint_interval=60
 checkpoint_timeout=60
 "@
         }
-        Check-Card $config
+        # S13-08: the project's own host-key pin; known_hosts= names it and nothing else.
+        if (-not $TestRoot -and $settings.host_key_pub) { $HostKeyPub = $settings.host_key_pub }
+        $pinPath = Join-Path $Project $PinName
+        if ((Test-Path -LiteralPath $pinPath) -and (-not $owner -or $PinName -notin $owner.Files)) { throw "Existing foreign $PinName. Nothing changed." }
+        $cardHost = Get-ConfigValue $config 'host'
+        if ($cardHost -notmatch '^[A-Za-z0-9][A-Za-z0-9.:-]*$') { throw "Invalid card host for the pin: $cardHost" }
+        if ($HostKeyPub) {
+            $pinKey = Read-PubKey $HostKeyPub; $pinSource = 'owner-pub'
+            Write-Log "Card host key from the owner's public key $HostKeyPub : $(Get-KeyFingerprint $pinKey)"
+        } elseif ($owner -and $owner.PinSource -eq 'owner-pub' -and (Test-Path -LiteralPath $pinPath)) {
+            # Keep an owner-provisioned key across updates; only the host field follows the config.
+            $old = @([IO.File]::ReadAllText($pinPath).Trim() -split '\s+')
+            if ($old.Count -ne 3 -or $old[1] -cne 'ssh-ed25519' -or -not (Test-Ed25519Blob $old[2])) { throw "Unreadable owned pin $pinPath; give the card's .pub" }
+            $pinKey = $old[2]; $pinSource = 'owner-pub'
+            Write-Log "Kept the owner-provisioned card host key: $(Get-KeyFingerprint $pinKey)"
+        } else {
+            $shared = if ($TestRoot) { Join-Path $TestRoot 'gcc-knc-known_hosts' } else { $SharedKnownHosts }
+            $pinKey = Read-KnownHostsKey $shared $cardHost; $pinSource = 'gcc-knc-fallback'
+            $script:Notice = "Transitional fallback: no card public key was given, so the card host key was copied from the shared GCC-KNC file $shared ($(Get-KeyFingerprint $pinKey)). After the persistent key is provisioned, re-run the installer with the card's ssh_host_ed25519_key.pub; see docs/card-host-key.md."
+            Write-Log $script:Notice
+        }
+        $pinLine = "$cardHost ssh-ed25519 $pinKey"
+        $config = Set-KnownHostsLine $config $pinPath
+        Check-Card $config $pinLine
     } elseif ($Action -eq 'Uninstall' -and -not $owner) { throw 'No owned KNC installation found; nothing changed.' }
     if ($Action -eq 'Restore') {
         if (-not $BackupPath -and -not $TestRoot) {
@@ -396,16 +442,23 @@ checkpoint_timeout=60
         if ($Action -eq 'Install') {
             foreach ($n in $files) { Copy-Item -LiteralPath (Join-Path $Package $n) -Destination (Join-Path $Project $n) -Force }
             if ($script:Control.FailAfterCopy) { throw 'injected copy failure' }
+            [IO.File]::WriteAllText($pinPath, $pinLine + "`n")
             if (-not (Test-Path -LiteralPath $cfgPath)) { [IO.File]::WriteAllText($cfgPath, $config.Replace("`r`n", "`n")) }
+            elseif ([IO.File]::ReadAllText($cfgPath) -cne $config) {
+                [IO.File]::WriteAllText($cfgPath, $config)
+                Write-Log "knc_wrapper.cfg: known_hosts= now names $pinPath; other settings unchanged"
+            }
+            Write-Log "Pinned card host key in $pinPath ($pinSource)"
             [IO.File]::WriteAllText((Join-Path $Project 'app_config.xml'), "<app_config>`n  <project_max_concurrent>1</project_max_concurrent>`n</app_config>`n")
             $hashes = @{}; foreach ($n in @('app_info.xml','app_config.xml')) { $hashes[$n] = Hash (Join-Path $Project $n) }
-            Save-Json (Join-Path $Project $Marker) @{Brand=$Brand; Files=@($files) + @('knc_wrapper.cfg','app_config.xml'); Manifests=$hashes}
+            Save-Json (Join-Path $Project $Marker) @{Brand=$Brand; Files=@($files) + @('knc_wrapper.cfg','app_config.xml',$PinName); Manifests=$hashes; PinSource=$pinSource}
         }
     }
     $script:Mutation = $false
     Start-Boinc
     if ($TestRoot) { Save-Json (Join-Path $TestRoot 'last-result.json') @{Action=$Action;Backup=$script:Backup} }
-    Tell "$Action completed.`r`nBackup: $script:Backup`r`nLog: $script:Log`r`nKeep No new tasks selected and review Manager's Event Log before resuming science."
+    $notice = if ($script:Notice) { "`r`n`r`n" + $script:Notice } else { '' }
+    Tell "$Action completed.`r`nBackup: $script:Backup`r`nLog: $script:Log`r`nKeep No new tasks selected and review Manager's Event Log before resuming science.$notice"
 } catch {
     $message = $_.ToString()
     if ($script:Log) {

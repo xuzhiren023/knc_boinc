@@ -1,55 +1,22 @@
 # Native Windows PowerShell, fake trees only; no BOINC/SSH/process operations.
 $ErrorActionPreference = 'Stop'
-$Repo = Split-Path -Parent $PSScriptRoot
-$Installer = Join-Path $Repo 'packaging\installer\Installer.ps1'
-$Root = Join-Path $Repo ('build\installer-tests\' + [guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path $Root | Out-Null
-Set-Content -LiteralPath (Join-Path $Root '.test-only') -Value 'KNC installer fixture'
-function Assert($Condition, $Message) { if (-not $Condition) { throw $Message } }
-function Put($Path, $Text) { [IO.Directory]::CreateDirectory((Split-Path -Parent $Path)) | Out-Null; [IO.File]::WriteAllText($Path, $Text) }
-function Snapshot($Path) {
-    @((Get-ChildItem -LiteralPath $Path -Recurse -Force | Sort-Object FullName | ForEach-Object {
-        if ($_.PSIsContainer) { 'D:' + $_.FullName.Substring($Path.Length) }
-        else { $_.FullName.Substring($Path.Length) + ':' + (Get-FileHash -LiteralPath $_.FullName).Hash }
-    })) -join "`n"
-}
-function Run($Action, $Backup = '') { & $Installer -Action $Action -TestRoot $Root -BackupPath $Backup }
-function Refuses($Action, $Pattern) {
+. (Join-Path $PSScriptRoot 'installer_fixture.ps1')
+function LastLog { Get-Content -Raw ((Get-ChildItem (Join-Path $Root 'logs') | Sort-Object LastWriteTime | Select-Object -Last 1).FullName) }
+function Run($Action, $Backup = '', $Pub = '') { & $Installer -Action $Action -TestRoot $Root -BackupPath $Backup -HostKeyPub $Pub }
+function Refuses($Action, $Pattern, $Pub = '') {
     $before = Snapshot $Data
     $failed = $false
-    try { Run $Action } catch { $failed = $true; Assert ($_.ToString() -match $Pattern) $_.ToString() }
+    try { Run $Action '' $Pub } catch { $failed = $true; Assert ($_.ToString() -match $Pattern) $_.ToString() }
     Assert $failed "Expected rejection: $Pattern"
     Assert ((Snapshot $Data) -ceq $before) 'Rejected operation changed BOINC data'
 }
-$Data = Join-Path $Root 'data'
-$Project = Join-Path $Data 'projects\milkyway.cs.rpi.edu_milkyway'
-$Package = Join-Path $Root 'package'
-New-Item -ItemType Directory -Path $Package, $Project | Out-Null
-Put (Join-Path $Data 'client_state.xml') '<client_state><project><master_url>https://milkyway.cs.rpi.edu/milkyway/</master_url></project></client_state>'
 Put (Join-Path $Data 'slots\0\checkpoint') 'science state'
 Put (Join-Path $Project 'stock.exe') 'stock application'
 Put (Join-Path $Data 'hidden-state') 'hidden state'
 (Get-Item -LiteralPath (Join-Path $Data 'hidden-state')).Attributes = 'Hidden'
 New-Item -ItemType Directory -Path (Join-Path $Data 'empty-directory') | Out-Null
 $stock = Snapshot $Data
-$names = @('knc_wrapper.exe','knc_nbody_graphics.exe','knc_wrapper.cfg.example','milkyway_nbody.mic','cygwin1.dll','cyggcc_s-seh-1.dll','cygstdc++-6.dll','cygiconv-2.dll','cygintl-8.dll','libgomp.so.1')
-$xml = '<app_info><app><name>milkyway_nbody</name></app>'
-foreach ($n in $names) {
-    Put (Join-Path $Package $n) ('fixture ' + $n)
-    $xml += '<file_info><name>' + $n + '</name>'
-    if ($n -in @('knc_wrapper.exe','knc_nbody_graphics.exe')) { $xml += '<executable/>' }
-    $xml += '</file_info>'
-}
-$xml += '<app_version><app_name>milkyway_nbody</app_name><version_num>196</version_num><platform>windows_x86_64</platform><plan_class>mt</plan_class><avg_ncpus>1</avg_ncpus><max_ncpus>1</max_ncpus>'
-foreach ($n in $names) {
-    $xml += '<file_ref><file_name>' + $n + '</file_name>'
-    if ($n -eq 'knc_wrapper.exe') { $xml += '<main_program/>' } else { $xml += '<copy_file/>' }
-    if ($n -eq 'knc_nbody_graphics.exe') { $xml += '<graphics_app/><open_name>graphics_app</open_name>' }
-    $xml += '</file_ref>'
-}
-Put (Join-Path $Package 'app_info.xml') (($xml + '</app_version></app_info>') -replace '><', ">`n<")
 try {
-    $ledgerFolder = Join-Path $Root 'card-coordination'
     Refuses Install ([regex]::Escape($ledgerFolder))
     Assert (-not (Test-Path (Join-Path $Root 'events.log'))) 'Ledger preflight stopped the client'
     [IO.Directory]::CreateDirectory($ledgerFolder) | Out-Null
@@ -68,7 +35,7 @@ try {
     }
     # Manual installs have package files and a private config, but no ownership marker.
     $currentXml = [IO.File]::ReadAllText((Join-Path $Package 'app_info.xml'))
-    $manualCfg = "host=owner-card`r`nuser=fixture`r`nssh_key=private-key`r`nknown_hosts=pinned-hosts`r`nssh_path=fake-ssh`r`nscp_path=fake-scp`r`n"
+    $manualCfg = "host=owner-card`r`nuser=fixture`r`nssh_key=private-key`r`nknown_hosts=C:\Users\xuzhi\Documents\gcc_knc\.work\_state\card\known_hosts`r`nssh_path=fake-ssh`r`nscp_path=fake-scp`r`n"
     foreach ($kind in @('byte-identical','CRLF-normalized','older')) {
         foreach ($file in Get-ChildItem -LiteralPath $Package) { Copy-Item -LiteralPath $file.FullName -Destination $Project -Force }
         $manualXml = $currentXml
@@ -79,7 +46,8 @@ try {
         Put (Join-Path $Project 'app_config.xml') "<app_config>`n  <project_max_concurrent>1</project_max_concurrent>`n</app_config>`n"
         if ($kind -eq 'older') { Remove-Item -LiteralPath (Join-Path $Project 'app_config.xml') }
         $manual = Snapshot $Data
-        $configHash = (Get-FileHash (Join-Path $Project 'knc_wrapper.cfg')).Hash
+        # Update keeps every config byte except known_hosts=, which moves to the project pin (S13-08).
+        $repinnedCfg = $manualCfg.Replace('known_hosts=C:\Users\xuzhi\Documents\gcc_knc\.work\_state\card\known_hosts', 'known_hosts=' + $PinPath)
         if ($kind -eq 'byte-identical') {
             Put (Join-Path $Root 'control.json') '{"Cancel":true}'
             Run Install
@@ -93,8 +61,9 @@ try {
         }
         Run Install
         $marker = Get-Content -Raw (Join-Path $Project '.knc-boinc-install.json') | ConvertFrom-Json
-        Assert ($marker.Brand -eq 'knc-boinc-installer-v1' -and $marker.Files.Count -eq ($names.Count + 3)) 'Adoption inventory missing'
-        Assert ((Get-FileHash (Join-Path $Project 'knc_wrapper.cfg')).Hash -ceq $configHash) 'Adoption changed config bytes'
+        Assert ($marker.Brand -eq 'knc-boinc-installer-v1' -and $marker.Files.Count -eq ($names.Count + 4)) 'Adoption inventory missing'
+        Assert ([IO.File]::ReadAllText((Join-Path $Project 'knc_wrapper.cfg')) -ceq $repinnedCfg) 'Adoption changed config bytes other than known_hosts'
+        Assert ([IO.File]::ReadAllText($PinPath) -ceq "owner-card ssh-ed25519 $SharedKey`n") 'Adoption pin is not the shared entry for the configured host'
         Assert ([IO.File]::ReadAllText((Join-Path $Project 'app_info.xml')) -ceq $currentXml) 'Adoption did not update manifest'
         $manualBackup = (Get-Content -Raw (Join-Path $Root 'last-result.json') | ConvertFrom-Json).Backup
         Assert ((Snapshot (Join-Path $manualBackup 'data')) -ceq $manual) 'Adoption backup differs from manual install'
@@ -131,20 +100,37 @@ try {
     Run Install
     Assert (Test-Path (Join-Path $Project '.knc-boinc-install.json')) 'No ownership marker'
     Assert ((Get-Content -Raw (Join-Path $Project 'app_config.xml')) -match '<project_max_concurrent>1') 'Concurrency absent'
-    Assert ((Get-Content -Raw (Join-Path $Project 'knc_wrapper.cfg')) -match 'known_hosts=') 'No pinned host identity'
     $written = Get-Content (Join-Path $Project 'knc_wrapper.cfg')
     foreach ($setting in @('card_booking=1',('booking_ledger=' + (Join-Path $ledgerFolder 'jobs.jsonl')),'checkpoint_interval=120')) {
         Assert ($written -contains $setting) "Missing installed setting $setting"
     }
     $backup = (Get-Content -Raw (Join-Path $Root 'last-result.json') | ConvertFrom-Json).Backup
     Assert ((Snapshot (Join-Path $backup 'data')) -ceq $stock) 'Backup differs from full original tree'
-    $edited = (Get-Content -Raw (Join-Path $Project 'knc_wrapper.cfg')) -replace 'host=fake-card', 'host=owner-card'
+    # S13-08 (d): exact pin line in the project, cfg points at it, nothing at gcc_knc.
+    $written = Get-Content (Join-Path $Project 'knc_wrapper.cfg')
+    Assert ($written -contains ('known_hosts=' + $PinPath)) 'cfg known_hosts does not name the project pin'
+    Assert (-not ($written -match 'gcc_knc')) 'cfg still points at gcc_knc'
+    Assert ([IO.File]::ReadAllText($PinPath) -ceq "192.168.1.100 ssh-ed25519 $SharedKey`n") 'Fallback pin is not the shared ED25519 entry'
+    Assert ((LastLog) -match 'transitional fallback') 'Fallback copy not reported as transitional'
+    $ownerKey = New-Ed25519Base64
+    $pub = Join-Path $Root 'ssh_host_ed25519_key.pub'
+    Put $pub "ssh-ed25519 $ownerKey root@mic0`r`n"
+    Run Install '' $pub
+    Assert ([IO.File]::ReadAllText($PinPath) -ceq "192.168.1.100 ssh-ed25519 $ownerKey`n") 'Owner .pub did not produce the exact pin line'
+    Assert ((LastLog) -notmatch 'transitional fallback') 'Owner pin reported as fallback'
+    Put (Join-Path $Root 'rsa.pub') 'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAAAgQC7 root@mic0'
+    Refuses Install 'ED25519' (Join-Path $Root 'rsa.pub')
+    Put (Join-Path $Root 'private_key') "-----BEGIN OPENSSH PRIVATE KEY-----`nb3BlbnNzaC1rZXktdjEAAAAA`n-----END OPENSSH PRIVATE KEY-----`n"
+    Refuses Install 'ED25519' (Join-Path $Root 'private_key')
+    Write-Output 'PASS host key pin: exact project pin from .pub, cfg points at it, fallback labelled, bad keys refused'
+    $edited = (Get-Content -Raw (Join-Path $Project 'knc_wrapper.cfg')) -replace 'host=192\.168\.1\.100', 'host=owner-card'
     Put (Join-Path $Project 'knc_wrapper.cfg') $edited
     $cfg = Get-Content -Raw (Join-Path $Project 'knc_wrapper.cfg')
     Put (Join-Path $Package 'knc_wrapper.exe') 'updated fixture binary'
     Run Install
     Assert ((Get-Content -Raw (Join-Path $Project 'knc_wrapper.exe')) -ceq 'updated fixture binary') 'Update kept old binary'
     Assert ((Get-Content -Raw (Join-Path $Project 'knc_wrapper.cfg')) -ceq $cfg) 'Update lost config'
+    Assert ([IO.File]::ReadAllText($PinPath) -ceq "owner-card ssh-ed25519 $ownerKey`n") 'Update without .pub lost the owner key or the configured host'
     $ownedConfig = Get-Content -Raw (Join-Path $Project 'app_config.xml')
     Put (Join-Path $Project 'app_config.xml') '<foreign/>'
     Refuses Uninstall 'foreign'

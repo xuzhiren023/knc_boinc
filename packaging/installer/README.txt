@@ -4,9 +4,14 @@ Extract the whole folder to a writable local folder outside the BOINC data direc
 Keep package, scripts and launchers together. No Python or runtime download is needed.
 Double-click Install KNC BOINC.cmd and approve UAC. Review data/install paths and
 card settings in the form, then confirm the change. On updates, the installed
-knc_wrapper.cfg is preserved byte for byte. Keep the SSH private key outside this folder.
+knc_wrapper.cfg is preserved except known_hosts=. Keep the SSH private key outside this folder.
 Windows OpenSSH Client, BOINC and attachment to MilkyWay must already be provisioned.
 The BOINC account must be able to read its key and known_hosts, including for services.
+Card host key: set host_key_pub in the form to the card's provisioned
+ssh_host_ed25519_key.pub. The installer writes the project's knc_known_hosts pin and
+points knc_wrapper.cfg's known_hosts= at it; that is the only config line an update
+changes. Empty host_key_pub keeps an earlier owner key, else copies the shared GCC-KNC
+entry as a transitional fallback. See docs/card-host-key.md in the source checkout.
 
 Uninstall KNC BOINC.cmd removes recorded KNC files, keeping stock files and tasks.
 Restore KNC BOINC backup.cmd asks for a backup folder containing backup.json and data.

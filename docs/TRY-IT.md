@@ -11,8 +11,9 @@ Have BOINC installed and attached to MilkyWay@home in BOINC Manager. Keep
 **No new tasks** selected and existing tasks suspended until you choose a trial.
 The first trial should use the interactive Windows login. The card must already
 be provisioned, reachable, and reserved for your use, with Windows OpenSSH Client
-available and a private key plus verified known_hosts file readable by the BOINC
-account. Ask the lead to run the offline sample in the appendix before live work.
+available and a private key readable by the BOINC account. The card needs its
+persistent SSH host key and you need its `ssh_host_ed25519_key.pub`
+([card-host-key.md](card-host-key.md)). Ask the lead to run the offline sample in the appendix before live work.
 
 Obtain the matching **knc-boinc-installer** release folder from the lead. If it
 arrives as a zip, right-click it and choose **Extract All**. Keep all its files
@@ -27,9 +28,11 @@ copy a private key into the release folder or the BOINC project.
 2. Review the settings form. It discovers BOINC paths from the registry, with
    defaults of `C:\ProgramData\BOINC` and `C:\Program Files\BOINC`. Correct them
    if needed. For the lab card use host `192.168.1.100`, user `root`, your existing
-   SSH key, the verified known_hosts file, and remote base
-   `/tmp/claude/claude-knc-boinc`. On updates the installed wrapper config is kept;
-   the card fields in the form apply only to a first installation.
+   SSH key, the card's `ssh_host_ed25519_key.pub` in `host_key_pub`, and remote base
+   `/tmp/claude/claude-knc-boinc`. The installer writes the project's host-key pin
+   `knc_known_hosts` and points the config's `known_hosts=` at it
+   ([card-host-key.md](card-host-key.md)). On updates the rest of the installed wrapper
+   config is kept; the other card fields apply only to a first installation.
 3. Click **Continue**. The installer checks BOINC, attachment/project folder,
    package inventory/manifest, and a strict, noninteractive SSH connection to
    the card. Review the confirmation dialog and select **Yes** to change files.
@@ -384,6 +387,11 @@ test environment override out of real-card launches.
 
 ### Install the anonymous-platform package
 
+Use the installer (**Install or update by double-clicking** above) instead of this manual
+route. It writes the card host-key pin and its config line; see
+[card-host-key.md](card-host-key.md). The scripts `scripts/install-boinc-package.{sh,ps1}`
+are retired. The manual steps below remain for reference only.
+
 Back up the whole data directory outside it while stopped. Use a shell with
 permission to access the directory; resolve ACL problems deliberately rather
 than running BOINC as administrator to bypass key permissions.
@@ -414,7 +422,7 @@ if [ ! -f "$PROJECT/app_info.xml" ] && [ ! -f "$PROJECT/app_config.xml" ]; then
 host=192.168.1.100
 user=root
 ssh_key=C:/Users/xuzhi/.ssh/xeon_phi_rsa
-known_hosts=C:/Users/xuzhi/Documents/gcc_knc/.work/_state/card/known_hosts
+known_hosts=C:/ProgramData/BOINC/projects/milkyway.cs.rpi.edu_milkyway/knc_known_hosts
 ssh_path=C:/Windows/System32/OpenSSH/ssh.exe
 scp_path=C:/Windows/System32/OpenSSH/scp.exe
 remote_base=/tmp/claude/claude-knc-boinc
@@ -437,9 +445,10 @@ else
 fi
 ```
 
-Verify these lab SSH/card settings with the offline sample first. The explicit
-`known_hosts=` file must be readable by the BOINC login; retain strict host-key
-checking. `package_dir=.` selects the flat project layout. The wrapper reads
+Verify these lab SSH/card settings with the offline sample first. The
+`known_hosts=` file is the project pin, one line `192.168.1.100 ssh-ed25519 <base64>` from
+the card's provisioned `.pub` ([card-host-key.md](card-host-key.md)); it must be readable by
+the BOINC login. Retain strict host-key checking. `package_dir=.` selects the flat project layout. The wrapper reads
 the config beside its executable; a slot
 config overrides it. The key stays outside the project. `app_info.xml` includes
 the MIC runtimes, host DLLs and graphics app as `graphics_app`. Both CPU fields

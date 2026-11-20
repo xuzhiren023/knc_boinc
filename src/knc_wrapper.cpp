@@ -31,6 +31,9 @@ namespace fs = std::filesystem;
 using Clock = std::chrono::steady_clock;
 struct Unreachable: std::runtime_error { using std::runtime_error::runtime_error; };
 struct SetupFault: std::runtime_error { using std::runtime_error::runtime_error; };
+// The card presented a host key the project pin does not hold. Owner action is needed,
+// so it is never retried in-process: a setup fault (one-hour temporary exit with a notice).
+struct HostKeyMismatch: SetupFault { using SetupFault::SetupFault; };
 struct AdmissionWait: std::runtime_error { using std::runtime_error::runtime_error; };
 struct UnsafeCleanup: std::runtime_error { using std::runtime_error::runtime_error; };
 static std::string trim(std::string s) {
@@ -153,19 +156,29 @@ static bool abort_requested() {
     return status.abort_request;
 }
 // No local shell interpolation. Every child is timed, including a hung scp.
-static int command(const std::vector<std::string>& args, double timeout, std::string& out) {
+// With err, the child's stderr is captured too, then still forwarded to ours.
+static int command(const std::vector<std::string>& args, double timeout, std::string& out, std::string* err=nullptr) {
     std::string pattern=(fs::path(getenv("TMPDIR") ? getenv("TMPDIR") : ".")/"knc-command.XXXXXX").string();
     std::vector<char> temp(pattern.begin(),pattern.end()); temp.push_back(0);
+    std::vector<char> errtemp=temp;
     int fd=mkstemp(temp.data()); if (fd<0) throw std::runtime_error("mkstemp failed");
+    int errfd=-1;
+    if (err && (errfd=mkstemp(errtemp.data()))<0) {close(fd); unlink(temp.data()); throw std::runtime_error("mkstemp failed");}
     std::vector<char*> av; for (auto& a:args) av.push_back(const_cast<char*>(a.c_str())); av.push_back(nullptr);
     pid_t child=fork();
-    if (child<0) {close(fd); unlink(temp.data()); throw std::runtime_error("fork failed");}
+    if (child<0) {
+        close(fd); unlink(temp.data());
+        if (errfd>=0) {close(errfd); unlink(errtemp.data());}
+        throw std::runtime_error("fork failed");
+    }
     if (!child) {
         setpgid(0,0); dup2(fd,STDOUT_FILENO); close(fd);
+        if (errfd>=0) {dup2(errfd,STDERR_FILENO); close(errfd);}
         int nullfd=open("/dev/null",O_RDONLY); if (nullfd>=0) {dup2(nullfd,STDIN_FILENO); close(nullfd);}
         execvp(av[0],av.data()); _exit(255); // No remote exit status if the client cannot start.
     }
-    close(fd); setpgid(child,child);
+    close(fd); if (errfd>=0) close(errfd);
+    setpgid(child,child);
     int status=0; auto start=Clock::now();
     while (waitpid(child,&status,WNOHANG)==0) {
         if ((!cleaning_abort && abort_requested()) ||
@@ -180,6 +193,7 @@ static int command(const std::vector<std::string>& args, double timeout, std::st
         boinc_sleep(.05);
     }
     out=read(temp.data()); unlink(temp.data());
+    if (err) {*err=read(errtemp.data()); unlink(errtemp.data()); std::cerr<<*err<<std::flush;}
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 class Card {
@@ -191,10 +205,34 @@ class Card {
         std::vector<std::string> a{posix(copy?c.scp:c.ssh).string()};
         // -O: legacy protocol; -T: OpenSSH 9.x rejects quoted remote names in legacy downloads ("filename does not match request").
         if (copy) {a.push_back("-O"); a.push_back("-T");} else a.push_back("-T");
-        for (auto s:{"BatchMode=yes","StrictHostKeyChecking=yes","ConnectionAttempts=1"}) {a.push_back("-o"); a.push_back(s);}
-        if (!c.known_hosts.empty()) a.insert(a.end(),{"-o","UserKnownHostsFile="+c.known_hosts});
+        // The project pin is the only trust source (S13-08): no global or command
+        // sources, ED25519 only, and no learning of keys the card offers.
+        for (auto s:{"BatchMode=yes","StrictHostKeyChecking=yes","ConnectionAttempts=1","GlobalKnownHostsFile=none",
+                     "KnownHostsCommand=none","HostKeyAlgorithms=ssh-ed25519","UpdateHostKeys=no"}) {a.push_back("-o"); a.push_back(s);}
+        // Quoted: OpenSSH splits an unquoted value at spaces into several files.
+        a.insert(a.end(),{"-o","UserKnownHostsFile=\""+native(posix(c.known_hosts))+"\""});
         a.insert(a.end(),{"-o","ConnectTimeout="+std::to_string(c.connect),"-i",native(posix(c.key))});
         return a;
+    }
+    // A refused host key is final for this start; a transport error may be retried.
+    int transport(const std::vector<std::string>& a,double timeout,std::string& out) const {
+        std::string err;
+        int status=command(a,timeout,out,&err);
+        if (status!=0 && err.find("Host key verification failed")!=err.npos) {
+            std::string offered;
+            auto at=err.find("SHA256:");
+            if (at!=err.npos) offered=err.substr(at,err.find_first_of(". \r\n",at)-at);
+            // OpenSSH names a different key for a pinned host "REMOTE HOST IDENTIFICATION
+            // HAS CHANGED" and shows its fingerprint; anything else is a pin problem.
+            if (err.find("IDENTIFICATION HAS CHANGED")!=err.npos || !offered.empty())
+                throw HostKeyMismatch("card host key does not match the pinned key in "+c.known_hosts+
+                    (offered.empty()?"":" (card offered "+offered+")")+
+                    "; the card was probably rebooted without the persistent key: see docs/card-host-key.md");
+            throw HostKeyMismatch("no usable ED25519 key for "+c.host+" in the pin "+c.known_hosts+
+                " (missing entry, host name that does not match the pin, or unreadable file); "
+                "re-run the installer: see docs/card-host-key.md");
+        }
+        return status;
     }
     template<class F> void retry(const std::string& operation, F action) const {
         const int retries=best_effort?0:c.retries;
@@ -214,7 +252,8 @@ public:
     Card(const Config& config,const fs::path& fake_dir):c(config),fake(fake_dir) {
         if (!fake.empty()) {fake=fs::absolute(fake); fs::create_directories(fake);}
         else {
-            if (!c.known_hosts.empty() && !fs::is_regular_file(posix(c.known_hosts)))
+            if (c.known_hosts.empty()) throw SetupFault("known_hosts required: the project's pinned card host key");
+            if (!fs::is_regular_file(posix(c.known_hosts)))
                 throw SetupFault("known_hosts file missing: "+c.known_hosts);
             auto safe=[](const std::string& s){return !s.empty() && s[0]!='-' && s.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")==s.npos;};
             if (!safe(c.host) || !safe(c.user) || c.key.empty()) throw SetupFault("host, user and ssh_key required");
@@ -245,7 +284,7 @@ public:
             auto a=fake.empty()?options(false):std::vector<std::string>{"/bin/bash","-c"};
             if (fake.empty()) a.insert(a.end(),{"--",c.user+"@"+c.host});
             a.push_back(script);
-            int status=command(a,c.connect+5,out);
+            int status=fake.empty()?transport(a,c.connect+5,out):command(a,c.connect+5,out);
             if (cleanup && status<0) {
                 if (!cleaning_abort && abort_requested()) throw AbortRequest{};
                 throw Unreachable("cleanup command timed out or was interrupted; remote outcome unknown");
@@ -271,7 +310,7 @@ public:
             double timeout=c.connect+30+bytes/(1024.*1024.);
             // A periodic copy holds the poll loop for at most about one interval.
             if (best_effort) timeout=std::min(timeout,std::max(c.host_checkpoint_interval,c.connect+30.));
-            std::string out; return command(a,timeout,out)==0;
+            std::string out; return transport(a,timeout,out)==0;
         });
     }
     bool save_checkpoint(const std::string& path) {
@@ -329,7 +368,7 @@ public:
         }
         auto a=options(true); a.push_back("--");
         a.push_back(c.user+"@"+c.host+":"+quote(dir+"/snapshot")); a.push_back(native(local));
-        std::string out; return command(a,c.connect+5,out)==0;
+        std::string out; return transport(a,c.connect+5,out)==0;
     }
     std::string at(const std::string& script) const {return exec("cd "+quote(dir)+" && { "+script+"; }");}
     void signal(const char* sig) const {
@@ -643,6 +682,11 @@ static int finish_abort(Lease* lease,Turn* turn,Graphics& graphics) {
                 log("abort recorded orphan "+lease->record.dir+": "+e.what());
                 return finish_with_notice(202);
             }
+            catch(const HostKeyMismatch& e){
+                // The card cannot be trusted now; a later task cleans the recorded orphan.
+                log("abort recorded orphan "+lease->record.dir+": "+e.what());
+                return finish_with_notice(202);
+            }
             catch(const CleanupDeferred& e){
                 log("abort recorded orphan "+lease->record.dir+": "+e.what());
                 return finish_with_notice(202);
@@ -816,6 +860,9 @@ int main(int argc,char** argv) {
         clean_orphans(c,card,*turn,[&]{admission();});
         admission();
         auto create_dir=[&] {
+            // Check the card's identity before publishing a new lease: a refused
+            // host key then leaves the slot and the project exactly as they were.
+            if (!lease->owned) card.exec("true");
             lease->record.phase="active";lease->record.failures=0;
             lease->create();
             card.exec("test -d "+quote(card.dir)+" || mkdir "+(fake.empty()?"-p -- ":"-- ")+quote(card.dir));
@@ -1044,6 +1091,7 @@ int main(int argc,char** argv) {
             lease->clean();
             lease->release("wrapper-failed");
         } catch(const AbortRequest&){return finish_abort(lease.get(),turn.get(),graphics);}
+        catch(const SetupFault& cleanup){return defer_setup(graphics,cleanup);}
         catch(const std::exception& cleanup){
             log(cleanup.what());
             return boinc_temporary_exit(60,cleanup.what(),true);
