@@ -404,4 +404,4 @@ checkout; CLAIMED = recorded by the lead, receipts in gitignored `runs/` or `.wo
   - backs up mic0.filelist and mic0/etc/fstab;
   - adds "dir /mnt/huge 755 0 0" to mic0.filelist;
   - copies fstab.new (the current fstab plus an LF-terminated hugetlbfs /mnt/huge line) over mic0/etc/fstab.
-  The card's S35mountall.sh runs mount -a at boot. It takes effect at the next card boot; verify with grep hugetlbfs /proc/mounts. Run it in the owner's next host session.
+  The card's S35mountall.sh runs mount -a at boot. It takes effect at the next card boot; verify with grep hugetlbfs /proc/mounts. Ran 2026-11-20 3:08 PM ET with the owner's UAC approval: exit 0, file list and fstab verified (fstab LF). Takes effect at the next card boot; then check grep hugetlbfs /proc/mounts.
