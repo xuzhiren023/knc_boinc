@@ -388,3 +388,9 @@ checkout; CLAIMED = recorded by the lead, receipts in gitignored `runs/` or `.wo
   - search_likelihood -45.370092407798445. There is no reference for a full 40k run, so this is timing only.
   - The baseline was a different 40k task (_153768) whose step count may differ.
   - Receipts: docs/receipts/2026-11-19-release-v3-card-40k-full-{stderr,bench}.txt.
+
+- 2026-11-19 8:18 PM ET (lead), S13-08 persistent card host key:
+  - Key pair generated in C:/Users/xuzhi/.ssh/mic0-hostkey/ (outside the repo), ED25519 SHA256:9j2NDNiL1KVmdw5tDS/zy6FMXurumTTtKai4+O01aGA.
+  - Staged in the MPSS overlay with the owner's UAC approval: install-mic0-hostkey.cmd; mic0.filelist gains two lines; backup mic0.filelist.bak-s13-08.
+  - The card reboot (reboot-mic0.cmd: micctrl -r, -g, -b) was not run: its UAC prompt could not be approved remotely. Turn claude-turn-knc-boinc-20261120T005531056792Z closed cancelled, and the card was returned to GCC-KNC untouched.
+  - The key takes effect at the next card boot. After that boot: verify the fingerprint, then reapply governor performance, nr_overcommit_hugepages 4096, and the /mnt/huge hugetlbfs mount (GCC-KNC's recorded commands); GCC-KNC pins its known_hosts from the .pub file.
