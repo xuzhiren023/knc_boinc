@@ -400,3 +400,8 @@ checkout; CLAIMED = recorded by the lead, receipts in gitignored `runs/` or `.wo
   - GCC-KNC pinned its known_hosts from the .pub; the old file was kept as known_hosts.pre-2026-11-20-persistent.
   - Lead turn claude-turn-knc-boinc-20261120T200613103485Z mounted /mnt/huge (hugetlbfs) for GCC-KNC's ECC-off jobs. Governor was already performance and nr_overcommit_hugepages 7757 (MPSS default), both left alone.
   - Still to do: installer v4 with the S13-08 wrapper; a task before and after one more card reboot. The /mnt/huge mount is still lost at every reboot.
+- 2026-11-20 (lead): the owner approved making /mnt/huge permanent "next time" at the host. C:/Users/xuzhi/.ssh/mic0-hostkey/persist-mnt-huge.cmd (elevated, one UAC) does three things:
+  - backs up mic0.filelist and mic0/etc/fstab;
+  - adds "dir /mnt/huge 755 0 0" to mic0.filelist;
+  - copies fstab.new (the current fstab plus an LF-terminated hugetlbfs /mnt/huge line) over mic0/etc/fstab.
+  The card's S35mountall.sh runs mount -a at boot. It takes effect at the next card boot; verify with grep hugetlbfs /proc/mounts. Run it in the owner's next host session.
