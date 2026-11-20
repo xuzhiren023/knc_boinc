@@ -72,7 +72,8 @@ class EndToEnd(unittest.TestCase):
             cfg = dict(host='card.invalid', user='root', ssh_key=str(slot / 'unused-key'),
                        known_hosts=(slot / 'known_hosts').as_posix(),
                        ssh_path=(slot / 'ssh.sh').as_posix(), scp_path=(slot / 'scp.sh').as_posix(),
-                       package_dir=slot.as_posix(), app='app.mic', retry_limit=0)
+                       package_dir=slot.as_posix(), app='app.mic', retry_limit=0,
+                       card_booking=0)  # never queue in the shared card ledger
             (slot / 'knc_wrapper.cfg').write_text(''.join(k + '=' + str(v) + chr(10) for k, v in cfg.items()))
             env = dict(os.environ)
             env['PATH'] = 'C:/Users/xuzhi/Documents/gcc_knc/.work/_shared/toolchain/cygwin/bin' + os.pathsep + env['PATH']
@@ -83,7 +84,8 @@ class EndToEnd(unittest.TestCase):
             for name in ('ssh', 'scp'):
                 self.assertTrue((slot / (name + '-args')).is_file(), result.stderr)
                 argv = (slot / (name + '-args')).read_text().splitlines()
-                self.assertIn('UserKnownHostsFile=' + cfg['known_hosts'], argv)
+                self.assertIn('UserKnownHostsFile="' + str(slot / 'known_hosts') + '"', argv)
+                self.assertIn('GlobalKnownHostsFile=none', argv)
                 self.assertIn('StrictHostKeyChecking=yes', argv)
 
     def test_large_slot(self):

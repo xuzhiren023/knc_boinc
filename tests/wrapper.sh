@@ -69,6 +69,7 @@ CFG
 host=local-test
 user=test
 ssh_key=dummy-test-key
+known_hosts=$(touch "$slot/known_hosts"; cygpath -am "$slot/known_hosts")
 ssh_path=$(cygpath -am "$slot/transport.exe")
 scp_path=$(cygpath -am "$slot/transport.exe")
 retry_limit=0
@@ -86,6 +87,7 @@ CFG
 host=local-test
 user=test
 ssh_key=dummy-test-key
+known_hosts=$(touch "$slot/known_hosts"; cygpath -am "$slot/known_hosts")
 ssh_path=$(cygpath -am "$slot/transport.exe")
 scp_path=$(cygpath -am "$slot/transport.exe")
 remote_base=$(cygpath -au "$slot/card")
@@ -108,7 +110,8 @@ CFG
         collected-cleanup)
             # The app runs through this lease, but cleanup refuses the symlink.
             mkdir "$slot/science-dir"
-            ln -s "$(cygpath -au "$slot/science-dir")" "$slot/card/task-1-1"
+            # Git Bash rewrites a /cygdrive argument for Cygwin ln into C:/Program Files/Git/cygdrive/...
+            MSYS2_ARG_CONV_EXCL='*' ln -s "$(cygpath -au "$slot/science-dir")" "$slot/card/task-1-1"
             cygpath -au "$slot/card/task-1-1" > "$slot/knc_remote" ;;
         orphan-invalid)
             mkdir -p "$slot/project" "$slot/card/task-1-1/started"

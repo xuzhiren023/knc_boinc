@@ -27,7 +27,7 @@ Unknown keys and invalid values postpone the task and raise a BOINC notice namin
 | Key | Default / meaning |
 | --- | --- |
 | `host`, `user`, `ssh_key` | Required for real transport; host/user use simple DNS/account names, key is a Windows or Cygwin path |
-| `known_hosts` | Optional explicit host-key file for the BOINC login; lab path is in [TRY-IT.md](TRY-IT.md) |
+| `known_hosts` | Required for real transport: the project's pinned card host key, `knc_known_hosts`, written by the installer ([card-host-key.md](card-host-key.md)) |
 | `ssh_path`, `scp_path` | `C:/Windows/System32/OpenSSH/ssh.exe`, `scp.exe` in the same directory |
 | `remote_base` | `/tmp/knc-boinc`; absolute remote parent, never the directory removed by cleanup |
 | `package_dir` | `card` beside executable; explicit relative paths resolve against config directory |
@@ -42,6 +42,14 @@ Unknown keys and invalid values postpone the task and raise a BOINC notice namin
 | `bodies` | 64; legacy zero-argument sample's final argument |
 
 SSH uses batch mode, one connection attempt and strict host-key checking.
+The `known_hosts` pin is the only trust source: every ssh and scp call passes
+`UserKnownHostsFile` (that file), `GlobalKnownHostsFile=none`, `KnownHostsCommand=none`,
+`HostKeyAlgorithms=ssh-ed25519` and `UpdateHostKeys=no`. A refused card host key is not
+retried: the task logs "card host key does not match the pinned key in <file>" (a different
+key) or "no usable ED25519 key for <host> in the pin <file>" (pin problem) and makes a one-hour
+temporary exit with a BOINC notice, like other setup faults. During abort cleanup it reports
+the task aborted (202) and leaves the remote directory as a recorded orphan. A new lease is
+published only after a first command reaches the card, so a refused start leaves the slot as it was.
 Provision the key and known_hosts for the account running BOINC beforehand.
 No password dialog is supported. Commands have a local deadline of
 `connect_timeout + 5` seconds; copies have `connect_timeout + 30` seconds plus one second per MiB for a host checkpoint transfer.

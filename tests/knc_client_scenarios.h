@@ -552,6 +552,40 @@ static void wrapper_scenario(const char* scenario, SHARED_MEM* shm, APP_CLIENT_S
             !trace("card unreachable"),"reachable cleanup error lost its status or reason");
         puts("PASS wrapper cleanup-status"); return;
     }
+    if (mode=="hostkey-refused") {
+        // S13-08: a refused card host key is a setup fault: one attempt, the one-hour
+        // setup backoff and a specific reason, never a computation error or retry loop.
+        // tests/hostkey.sh checks which of the two reasons applies.
+        exited(0,false);
+        auto reason=contents("boinc_temporary_exit");
+        const char* link="see docs/card-host-key.md";
+        require(atoi(reason.c_str())==3600 && reason.find(link)!=reason.npos,"host-key refusal lacks setup backoff or reason");
+        require(trace(link),"host-key diagnostic missing from knc_wrapper.log");
+        require(!trace("failed (attempt") && !trace("exhausted retry_limit"),"host-key refusal was retried");
+        puts("PASS wrapper hostkey-refused"); return;
+    }
+    auto remote_started=[&] {
+        wait([&]{auto dir=contents("knc_remote");while(!dir.empty()&&(dir.back()==10||dir.back()==13))dir.pop_back();
+            return !dir.empty() && !contents(dir+"/progress").empty();},"simulation did not start");
+    };
+    if (mode=="hostkey-quit") {
+        // Quit with the trusted key: the slot keeps a host checkpoint for the next start.
+        remote_started();
+        require(shm->process_control_request.send_msg("<quit/>"),"send quit");
+        exited(0,false); cleaned();
+        require(!contents("knc_checkpoint").empty() && trace("checkpoint saved"),"quit lost checkpoint");
+        puts("PASS wrapper hostkey-quit"); return;
+    }
+    if (mode=="hostkey-abort") {
+        // The card changes key while the task runs; abort cleanup cannot reach it.
+        remote_started();
+        std::filesystem::rename("card-key.next","card-key");
+        require(shm->process_control_request.send_msg("<abort/>"),"send abort");
+        exited(202,true);
+        require(trace("abort recorded orphan") && trace("card host key does not match"),"abort lost its orphan record or reason");
+        puts("PASS wrapper hostkey-abort"); return;
+    }
+    if (mode=="hostkey-ok") {completed(); puts("PASS wrapper hostkey-ok outputs"); return;}
     if (mode=="unreachable" || mode=="scp-options") {
         // BOINC temporary_exit writes this file and deliberately omits finish.
         exited(0,false);
