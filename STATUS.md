@@ -394,3 +394,9 @@ checkout; CLAIMED = recorded by the lead, receipts in gitignored `runs/` or `.wo
   - Staged in the MPSS overlay with the owner's UAC approval: install-mic0-hostkey.cmd; mic0.filelist gains two lines; backup mic0.filelist.bak-s13-08.
   - The card reboot (reboot-mic0.cmd: micctrl -r, -g, -b) was not run: its UAC prompt could not be approved remotely. Turn claude-turn-knc-boinc-20261120T005531056792Z closed cancelled, and the card was returned to GCC-KNC untouched.
   - The key takes effect at the next card boot. After that boot: verify the fingerprint, then reapply governor performance, nr_overcommit_hugepages 4096, and the /mnt/huge hugetlbfs mount (GCC-KNC's recorded commands); GCC-KNC pins its known_hosts from the .pub file.
+
+- 2026-11-20 3:07 PM ET (lead), S13-08 real card step:
+  - The owner rebooted the card (Turbo on, ECC off). MPSS rebuilt mic0.image at boot, and the card presents the staged persistent key SHA256:9j2NDNiL1KVmdw5tDS/zy6FMXurumTTtKai4+O01aGA (ssh-keyscan = .pub).
+  - GCC-KNC pinned its known_hosts from the .pub; the old file was kept as known_hosts.pre-2026-11-20-persistent.
+  - Lead turn claude-turn-knc-boinc-20261120T200613103485Z mounted /mnt/huge (hugetlbfs) for GCC-KNC's ECC-off jobs. Governor was already performance and nr_overcommit_hugepages 7757 (MPSS default), both left alone.
+  - Still to do: installer v4 with the S13-08 wrapper; a task before and after one more card reboot. The /mnt/huge mount is still lost at every reboot.
