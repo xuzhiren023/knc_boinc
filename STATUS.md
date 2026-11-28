@@ -405,3 +405,8 @@ checkout; CLAIMED = recorded by the lead, receipts in gitignored `runs/` or `.wo
   - adds "dir /mnt/huge 755 0 0" to mic0.filelist;
   - copies fstab.new (the current fstab plus an LF-terminated hugetlbfs /mnt/huge line) over mic0/etc/fstab.
   The card's S35mountall.sh runs mount -a at boot. It takes effect at the next card boot; verify with grep hugetlbfs /proc/mounts. Ran 2026-11-20 3:08 PM ET with the owner's UAC approval: exit 0, file list and fstab verified (fstab LF). Takes effect at the next card boot; then check grep hugetlbfs /proc/mounts.
+
+- 2026-11-28 (lead), GCC-KNC S16-78 assembler wrong-code notice: the k1om assembler can encode a short jknzd/jkzd mask branch with displacement 0, so a masked scatter/gather retry loop drops pending lanes. The effect depends on code layout.
+  - The lead independently scanned, with GCC-KNC's check_kbranch.py, the release card program c3016a37… (dist and the installed BOINC copy, 114 branches) and the three runtime libraries: 0 flagged sites.
+  - packaging/make_package.sh now refuses any package whose card program or libraries have a flagged site. Tested under Git Bash and Cygwin bash: the release passes; GCC-KNC's reduced reproducer (one jknzd site) is refused.
+  - Remove the gate when GCC-KNC ships the fixed toolchain.

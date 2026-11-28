@@ -90,4 +90,22 @@ from xml.dom import minidom
     minidom.parseString(ET.tostring(root)).toprettyxml(indent='  '), encoding='utf-8')
 PY
 "${PYTHON:-python}" packaging/check_package.py "$package"
+# GCC-KNC S16-78 (2026-11-28): the k1om assembler can encode a short jknzd/jkzd mask branch with displacement 0,
+# silently dropping scatter/gather retry lanes (wrong results). Refuse any card file with a flagged site until the
+# fixed toolchain ships. The checker is GCC-KNC's, read-only. It runs under the toolchain's Cygwin bash so the cross
+# objdump resolves on PATH whether this script runs from Git Bash or Cygwin bash. Checker exit: 0 clean, 1 flagged.
+kbranch_bash=C:/Users/xuzhi/Documents/gcc_knc/.work/_shared/toolchain/cygwin/bin/bash.exe
+kbranch_script='PATH=/cygdrive/c/Users/xuzhi/Documents/gcc_knc/.work/_shared/toolchain/cross/bin:/usr/bin:/bin
+python3.12 /cygdrive/c/Users/xuzhi/Documents/gcc_knc/.work/_shared/S16-78/check_kbranch.py "$(cygpath -u "$1")"'
+for card_file in "$package/milkyway_nbody.mic" "$package"/*.so*; do
+    # $package is relative to the repository root (checked above). pwd -W is Git Bash; Cygwin bash uses cygpath -m.
+    card_win=$(pwd -W 2>/dev/null || cygpath -m "$PWD")/$card_file
+    if ! report=$(MSYS2_ARG_CONV_EXCL='*' "$kbranch_bash" --norc --noprofile -c "$kbranch_script" kbranch "$card_win" 2>&1) ||
+            ! grep -q '"sites": \[\]' <<< "$report"; then
+        printf '%s\n' "$report" >&2
+        echo "Refusing package: $card_file fails the S16-78 mask-branch check" >&2
+        exit 1
+    fi
+done
+echo 'PASS: S16-78 mask-branch check (no displacement-0 jknzd/jkzd)'
 printf 'Package ready: %s\n' "$package"
