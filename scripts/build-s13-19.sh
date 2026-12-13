@@ -58,7 +58,7 @@ for variant in ${VARIANTS:-$default}; do
         # Training program: same sources and flags as A plus PGO=generate, in its own OUT (the use builds find the
         # records by function number, --param=profile-func-internal-id=1, so the OUT path need not match).
         out=build/s13-19/train
-        config_make "$base" -C mk -j"$JOBS" LTO_JOBS="$JOBS" TARGET=card OUT="../$out" PGO=generate program \
+        config_make "$base" -C mk -j"$JOBS" LTO_JOBS="$JOBS" TARGET=card OUT="../$out" PGO=generate ${TRAIN_OPTS:-} program \
             > build/s13-19/build-train.log 2>&1 || { tail -20 build/s13-19/build-train.log >&2; exit 1; }
         "${PYTHON:-python}" "$lint" "$out/milkyway_nbody.mic" > "$out/knc-lint.txt" 2>&1 \
             || { cat "$out/knc-lint.txt" >&2; exit 1; }
