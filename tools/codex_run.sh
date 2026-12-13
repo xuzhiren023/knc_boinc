@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Start one Codex engineer session on a ticket in its own worktree. Usage: [MODEL=.. EFFORT=.. TIER=priority SLOT=0] tools/codex_run.sh S1-01 [extra instruction]
+# Start one Codex engineer (or ROLE=review reviewer) session on a ticket in its own worktree.
+# Usage: [ROLE=review] [MODEL=.. EFFORT=.. TIER=priority SLOT=0] tools/codex_run.sh S1-01 [extra instruction]
 # Lead tool. The Codex sandbox cannot write .git: the engineer leaves changes uncommitted; the lead reviews and commits.
 # Network access is on only for tickets whose header says "Network: yes".
 set -euo pipefail
@@ -28,6 +29,17 @@ LOG="$MAIN/.codex-logs/$ID-$N.jsonl"; LAST="$MAIN/.codex-logs/$ID-$N-last.md"
 PROMPT="You are an engineer on the knc-boinc project. Read AGENTS.md, then implement ticket $TICKET exactly as written.
 Use bash. Before compiling, export TMPDIR, TMP and TEMP to \$PWD/build/tmp (create it). Do not run git commands that
 write (no commit, branch, add); the lead commits. End by appending the Engineer report to the ticket file. $EXTRA"
+# ROLE=review (owner 2026-12-13: reviews go to Codex): read the ticket and its uncommitted/branch diff against main, change
+# no code, and write findings to work/reviews/$ID-review-N.md in the worktree; the lead verifies each one.
+if [ "${ROLE:-engineer}" = review ]; then
+  mkdir -p "$WT/work/reviews"
+  PROMPT="You are a code reviewer on the knc-boinc project. Read AGENTS.md and ticket $TICKET (with its Engineer report).
+Review the ticket's changes: git diff main...HEAD plus uncommitted changes (git diff, git status). Do not modify any
+tracked file and do not run card jobs. You may run the ticket's fast tests. Report only real defects (wrong behaviour,
+exactness or packaging risk, a gate that can be bypassed, a test that cannot fail), each with file:line, a concrete
+failure scenario and the evidence you ran. Write them, most severe first, to work/reviews/$ID-review-$N.md and end
+with a one-line verdict. $EXTRA"
+fi
 TRUST="projects.\"${ROOT//\//\\}\".trust_level=\"trusted\""
 # Windows affinity is set before Codex starts; all children inherit the slot's CPUs (SLOT=0|1|2, 14 logical CPUs
 # each; CPUs 42-47 stay free for the lead and the card transfer helpers). TIER=priority is Codex's fast mode.
