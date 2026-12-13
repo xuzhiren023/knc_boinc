@@ -108,7 +108,7 @@ echo "$profile" > "$package/release-profile.txt"
 # installed app version and the installer's inventory check covers it. check_package.py recomputes it from $config.
 runtimes=()
 for lib in "$package"/*.so*; do runtimes+=("$(basename "$lib")"); done
-MSYS2_ARG_CONV_EXCL='*' "${PYTHON:-python}" packaging/check_package.py --record "$knc_root" "$runtime_root" \
+MSYS2_ARG_CONV_EXCL='*' "${PYTHON:-python}" packaging/check_package.py --config "$config" --record "$knc_root" "$runtime_root" \
     "${runtimes[@]}" > "$package/compiler.txt"
 # S13-19: the build options (from $config) and the compile and link flags the build used (mk/Makefile's
 # .build-options lines 5-7, plus the PGO profile hash), checked against $config by check_package.py.
@@ -116,6 +116,9 @@ options=build/s10/card-$profile$tag/.build-options
 MSYS2_ARG_CONV_EXCL='*' "${PYTHON:-python}" packaging/check_package.py --options "$config" >> "$package/compiler.txt"
 sed -n '5s/^/cflags=/p; 6s/^/cxxflags=/p; 7s/^/ldflags=/p; s/^pgo-profile /pgo_profile=/p' "$options" \
     >> "$package/compiler.txt"
+# Bind this receipt to the linker output, independently of the staging copies.
+program_hash=$(sha256sum < "build/s10/card-$profile$tag/milkyway_nbody.mic")
+printf 'program_sha256=%s\n' "${program_hash%% *}" >> "$package/compiler.txt"
 # Flat project-directory files: BOINC file_info names are basenames.
 sed 's/^package_dir=card$/package_dir=./' config/knc_wrapper.cfg.example > "$package/knc_wrapper.cfg.example"
 # Resolve Cygwin runtime imports transitively from the supplied host toolchain.

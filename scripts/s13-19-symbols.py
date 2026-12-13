@@ -11,9 +11,9 @@ Reports, for build/s13-19/card/VARIANT/milkyway_nbody.mic:
 - every call or tail call to a math function, keyed by the source line it was compiled from (host addr2line), so
   inlining, cloning or LTO renaming do not hide a binding change: a line whose math targets differ from A's is a
   binding change (a call moved between glibc and libknc_vmath, or a scalar exp redirect __knc_vmath_exp_1).
-  Round 2: compared per source line, per callee and per count; every difference fails (a call that appears where the
-  reference folded it, e.g. exp(c) under -fno-builtin-exp, one that vanishes, or one more call at a line) unless it
-  is listed, with its counts and a reason, in scripts/s13-19-bindings-reviewed.txt for that variant.
+  The LTO/PGO rule accepts changes in counts with the same callees and vmath entries, allowing new imports of
+  specified exact functions. Other changes require a variant-specific review. @import and @vmath review entries
+  name versioned imports and linked vmath symbols, with 0/1 counts.
 Exit status 1 if the program's needed libraries or RPATH differ from A's, if it links libgcov or a profiling hook,
 or if any math binding changed (the variant then needs NO_BUILTIN_<variant>='fn ...' or is dropped).
 """
@@ -32,11 +32,14 @@ CROSS = SHARED + '/cross/bin/k1om-mpss-linux-'
 ENV = dict(os.environ, PATH=SHARED + '/cygwin/bin' + os.pathsep + os.environ.get('PATH', ''))
 LIBM = ('exp exp2 exp10 expm1 log log2 log10 log1p logb pow sqrt cbrt sin cos tan sincos asin acos atan atan2 sinh '
         'cosh tanh asinh acosh atanh hypot fmod remainder remquo erf erfc lgamma tgamma floor ceil round lround trunc '
-        'rint lrint llrint nearbyint fma fmin fmax fdim fabs frexp ldexp scalbn modf copysign nextafter '
+        'rint lrint llrint llround nearbyint fma fmin fmax fdim fabs frexp ldexp scalbn scalbln modf copysign '
+        'nextafter nexttoward ilogb nan '
         # Round 3: complex.h (nbody_caustic.c calls cabs, cpow, csqrt).
         'cabs carg cimag creal conj cproj cexp clog clog10 cpow csqrt csin ccos ctan casin cacos catan csinh ccosh '
         'ctanh casinh cacosh catanh').split()
-MATH = re.compile(r'^(__knc_vmath_\w+|__\w+_finite|(?:{})[fl]?)$'.format('|'.join(LIBM)))
+EXACT_IMPORTS = set('ceil floor trunc round rint nearbyint fabs copysign fmin fmax sqrt frexp ldexp modf'.split())
+# crlibm names include directed rounding and its pi-scaled trigonometric functions.
+MATH = re.compile(r'^(\w+_r[nduz]|crlibm_(?:init|exit)|__knc_vmath_\w+|__\w+_finite|(?:{})[fl]?)$'.format('|'.join(LIBM)))
 CALL = re.compile(r'^\s*([0-9a-f]+):\s+(?:call|jmp)q?\s+[0-9a-f]+ <([^>+]+)(?:\+0x[0-9a-f]+)?>')
 
 
@@ -89,8 +92,11 @@ def facts(program):
                             universal_newlines=True, errors='replace', env=ENV)
     for line in proc.stdout:
         match = CALL.match(line)
-        if match and MATH.match(match.group(2).split('@')[0]):
-            calls.append((match.group(1), match.group(2)))
+        if match:
+            # IPA clones retain the parent's binding, including its rounding suffix.
+            target = re.sub(r'\.(?:(?:constprop|isra|part)\.\d+|cold)(?=\.|$).*', '', match.group(2))
+            if MATH.fullmatch(target.split('@')[0]):
+                calls.append((match.group(1), target))
     if proc.wait() != 0:
         raise SystemExit('objdump -d failed on ' + str(program))
     lines = subprocess.run([SHARED + '/cygwin/bin/addr2line.exe', '-e', program], input=''.join(
@@ -131,6 +137,50 @@ def compare_sites(reference, mine, name, review):
                     where, callee, a.get(callee, 0), b.get(callee, 0))), None)
                 diffs.append((where, callee, a.get(callee, 0), b.get(callee, 0), reason))
     return diffs
+
+
+def binding_differences(reference, candidate, name, base, review, optimized, problems):
+    def imports(facts):
+        return {symbol for symbol in facts['undefined'] if MATH.fullmatch(symbol.split('@')[0])}
+
+    def callees(facts):
+        targets = {t for site in facts['sites'].values() for t in site}
+        return {t.split('@')[0] for t in targets | imports(facts)}
+
+    old, new = imports(reference), imports(candidate)
+    added = new - old
+    exact = {t.split('@')[0] for t in added if t.split('@')[0] in EXACT_IMPORTS}
+    old_vm, new_vm = set(reference['vmath']), set(candidate['vmath'])
+    old_calls, new_calls = callees(reference), callees(candidate)
+    auto = optimized and old_vm == new_vm and new_calls - old_calls <= exact  # LTO/PGO may drop unused callees (lead 2026-12-13)
+    auto_lines = []
+
+    def difference(site, callee, before, after, allowed, reason=None):
+        if not reason:
+            reason = next((r[5] for r in review if r[0].fullmatch(name) and
+                           r[1:5] == (site, callee, before, after)), None)
+        detail = f'{site} {callee}: {base} x{before} -> {name} x{after}'
+        if reason:
+            print(f'  REVIEWED {detail} ({reason})')
+        elif auto and allowed:
+            auto_lines.append(detail)
+        else:
+            problems.append(f'math binding changed at {detail}')
+
+    print(f'Math callee set: added {sorted(new_calls - old_calls)}, removed {sorted(old_calls - new_calls)}')
+    for symbol in sorted(old ^ new):
+        difference('@import', symbol, int(symbol in old), int(symbol in new),
+                   symbol in added and symbol.split('@')[0] in EXACT_IMPORTS)
+    print(f'__knc_vmath_* entries: added {sorted(new_vm - old_vm)}, removed {sorted(old_vm - new_vm)}')
+    for symbol in sorted(old_vm ^ new_vm):
+        difference('@vmath', symbol, int(symbol in old_vm), int(symbol in new_vm), False)
+    diffs = compare_sites(reference['sites'], candidate['sites'], name, review)
+    for where, callee, before, after, reason in diffs:
+        difference(where, callee, before, after, True, reason)
+    print(f'Math call sites: {len(diffs)} (line, callee) counts differ')
+    print(f'Auto-accepted binding differences ({len(auto_lines)}):')
+    for line in auto_lines:
+        print('  ' + line)
 
 
 def locate(path):
@@ -206,25 +256,16 @@ def report(name, location, reference_location, base, review):
                                                                     'exported' if found else 'not exported'))
                 if not found:
                     problems.append('import {} not exported by a shipped runtime'.format(symbol))
-        for symbol in added + removed:
-            if MATH.match(symbol.split('@')[0]):
-                problems.append('math import {} {}'.format(symbol, 'added' if symbol in added else 'removed'))
-        added, removed = sorted(set(mine['vmath']) - set(theirs['vmath'])), sorted(set(theirs['vmath']) - set(mine['vmath']))
-        print('__knc_vmath_* entries: {} added {}, removed {}'.format(
-            'SAME' if not added and not removed else 'DIFF', added or '-', removed or '-'))
-        problems += ['vmath entry {} added'.format(entry) for entry in added]
-        diffs = compare_sites(theirs['sites'], mine['sites'], name, review)
-        for where, callee, a, b, reason in diffs:
-            print('  {} {} {}: {} x{} -> {} x{}{}'.format('REVIEWED' if reason else 'DIFF', where, callee, base, a, name, b,
-                                                     ' ({})'.format(reason) if reason else ''))
-            if not reason:
-                problems.append('math calls changed at {}: {} {} x{} -> {} x{}'.format(where, callee, base, a, name, b))
-        print('Math call sites: {} lines in {}, {} in {}; {} (line, callee) counts differ, {} of them reviewed'.format(
-            len(theirs['sites']), base, len(mine['sites']), name, len(diffs), sum(1 for d in diffs if d[4])))
+        # Read the checked build options. The directory or review name alone cannot enable this rule.
+        record = where_libs / 'compiler.txt'
+        options = next((line[8:].split() for line in record.read_text().splitlines()
+                        if line.startswith('options=')), []) if record.is_file() else []
+        optimized = 'LTO=1' in options or 'PGO=use' in options
+        binding_differences(theirs, mine, name, base, review, optimized, problems)
     for problem in problems:
         print('FAIL ' + problem)
     if not problems:
-        print('PASS {}: every needed library shipped or a card system library, RPATH as {}, no profiling code, no math binding change'.format(
+        print('PASS {}: every needed library shipped or a card system library, RPATH as {}, no profiling code, math binding gate passed'.format(
             name, base))
     return 1 if problems else 0
 

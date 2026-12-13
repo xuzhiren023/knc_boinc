@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 import statistics
+import struct
 import sys
 import tarfile
 import tempfile
@@ -114,6 +115,8 @@ def install_profile(tarball, expected, profile, train):
                                          'program')
                     if unit in seen:
                         raise ValueError(f'profile unit {unit} appears twice (member {member.name})')
+                    if member.size == 0:
+                        raise ValueError(f'empty profile member {member.name}')
                     seen.add(unit)
                     relative = Path(*parts[1:])
                     if not (Path(train) / relative).with_suffix('.o').is_file():
@@ -139,6 +142,26 @@ def install_profile(tarball, expected, profile, train):
         if temporary.exists():
             shutil.rmtree(str(temporary))
     print(f'Imported {count} profiles (all {units} instrumented units) into {profile}')
+
+
+def convert_capture(source, output, count):
+    """Convert round-trip decimal observations to the frozen seven-double row format."""
+    rows = 0
+    row = struct.Struct('<7d')
+    temporary = output.with_suffix('.tmp')
+    try:
+        with source.open(encoding='ascii') as text, temporary.open('wb') as binary:
+            for rows, line in enumerate(text, 1):
+                fields = line.split()
+                if len(fields) != 7 or rows > count:
+                    raise ValueError(f'{source}: invalid body row {rows}')
+                binary.write(row.pack(*map(float, fields)))
+        if rows != count:
+            raise ValueError(f'{source}: {rows} rows, expected {count}')
+        temporary.replace(output)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
 
 
 def identity(results, variant):
@@ -168,6 +191,11 @@ def record(results, variant, status):
     verdict = 'unverified'
     if status == 0:
         try:
+            for case, (count, _) in BODIES.items():
+                output = job / f'claude-{case}.bin'
+                source = output.with_suffix('.bin.txt')
+                if source.is_file():
+                    convert_capture(source, output, count)
             verdict = identity(results, variant)
         except (ValueError, KeyError, OSError) as exc:
             print(f'FAIL {exc}', file=sys.stderr)
@@ -188,41 +216,38 @@ def record(results, variant, status):
 
 
 def timing(job):
-    """Per run wall, step phase (<run_time>) and setup (wall - run_time); ABBA pair gains and their spread."""
+    """Compare the program's measured step phase (<run_time>) across paired runs."""
     job = Path(job)
     runs = []
     for path in sorted(job.glob('claude-timing-*.log'), key=lambda p: int(p.name.split('-')[2])):
         text = path.read_text(errors='replace')
         arm = path.stem.rsplit('-', 1)[1]
-        wall = re.search(r'^S13_19_WALL (\w) ([0-9.]+) ([0-9.]+)$', text, re.M)
         run_time = re.search(r'<run_time> ([0-9.]+) </run_time>', text)
-        if not wall or not run_time:
-            raise ValueError(f'{path}: missing wall or <run_time>')
+        if not run_time:
+            raise ValueError(f'{path}: missing <run_time>')
         likelihoods(path)
-        seconds = float(wall.group(3)) - float(wall.group(2))
-        runs.append(dict(arm=arm, wall=seconds, steps=float(run_time.group(1)),
-                         setup=seconds - float(run_time.group(1))))
+        runs.append(dict(arm=arm, steps=float(run_time.group(1))))
     by_arm = {arm: [r for r in runs if r['arm'] == arm] for arm in 'AB'}
     for i, r in enumerate(runs, 1):
-        print(f'run {i} {r["arm"]}: wall {r["wall"]:.2f} s, setup {r["setup"]:.2f} s, steps {r["steps"]:.2f} s')
-    for key in ('wall', 'setup', 'steps'):
-        # Pairs: consecutive (A, B) or (B, A) runs, ABBA order.
-        gains = []
-        for i in range(0, len(runs) - 1, 2):
-            pair = {runs[i]['arm']: runs[i][key], runs[i + 1]['arm']: runs[i + 1][key]}
-            if set(pair) == {'A', 'B'}:
-                gains.append((pair['B'] - pair['A']) / pair['A'] * 100)
-        a, b = (statistics.median(r[key] for r in by_arm[arm]) for arm in 'AB')
-        spread = max(gains) - min(gains) if gains else float('nan')
-        # Round 2: one pair has no spread to compare against; a gain needs at least two A/B pairs.
-        if len(gains) < 2:
-            verdict = f'no verdict: {len(gains)} A/B pair(s), at least two are needed'
-        elif all(g < 0 for g in gains) and -max(gains) > spread:
-            verdict = 'gain exceeds pair spread'
-        else:
-            verdict = 'within noise or slower'
-        print(f'{key}: A median {a:.2f} s, B median {b:.2f} s, pair gains B vs A {", ".join(f"{g:+.2f}%" for g in gains)} '
-              f'(spread {spread:.2f} points): {verdict}')
+        print(f'run {i} {r["arm"]}: steps {r["steps"]:.2f} s')
+    key = 'steps'
+    # Pairs: consecutive (A, B) or (B, A) runs, ABBA order.
+    gains = []
+    for i in range(0, len(runs) - 1, 2):
+        pair = {runs[i]['arm']: runs[i][key], runs[i + 1]['arm']: runs[i + 1][key]}
+        if set(pair) == {'A', 'B'}:
+            gains.append((pair['B'] - pair['A']) / pair['A'] * 100)
+    a, b = (statistics.median(r[key] for r in by_arm[arm]) for arm in 'AB')
+    spread = max(gains) - min(gains) if gains else float('nan')
+    # Round 2: one pair has no spread to compare against; a gain needs at least two A/B pairs.
+    if len(gains) < 2:
+        verdict = f'no verdict: {len(gains)} A/B pair(s), at least two are needed'
+    elif all(g < 0 for g in gains) and -max(gains) > spread:
+        verdict = 'gain exceeds pair spread'
+    else:
+        verdict = 'within noise or slower'
+    print(f'{key}: A median {a:.2f} s, B median {b:.2f} s, pair gains B vs A {", ".join(f"{g:+.2f}%" for g in gains)} '
+          f'(spread {spread:.2f} points): {verdict}')
     # Identity across the timing runs: every run's likelihoods equal the first A run's.
     first = next(p for p in sorted(job.glob('claude-timing-*-A.log')))
     for path in job.glob('claude-timing-*.log'):

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # S13-19 item 1 (default off): with no S13-19 option set, mk/Makefile builds the card program and .build-options
-# byte for byte as the Makefile before S13-19 did (git HEAD's, or BASE_MAKEFILE=<file>), with base.env's options.
+# byte for byte as the Makefile before S13-19 did (the pre-ticket revision's, or BASE_MAKEFILE=<file>), with base.env's options.
 # Also reports whether variant A's packaged program (debug sections stripped) equals the card-proven S13-18
 # candidate (REFERENCE_MIC, default the main checkout's build/s13-18/card/candidate).
 #   bash tests/s13-19-default-identity.sh     (two full card builds, make -j"$JOBS", JOBS default 12, about 2 minutes)
@@ -13,7 +13,7 @@ export TMPDIR="$PWD/build/tmp" TMP="$PWD/build/tmp" TEMP="$PWD/build/tmp"
 out=build/s13-19/identity
 mkdir -p "$out"
 base_makefile=${BASE_MAKEFILE:-$out/Makefile.base}
-[[ -n ${BASE_MAKEFILE:-} ]] || git show "${BASE_REV:-HEAD}:mk/Makefile" > "$base_makefile"
+[[ -n ${BASE_MAKEFILE:-} ]] || git show "${BASE_REV:-823fd3aa8c4b5952dccd1c584ed2856189fefbce}:mk/Makefile" > "$base_makefile"
 source build/s13-19/base.env
 for side in base new; do
     makefile=Makefile

@@ -28,7 +28,7 @@ compiled() { grep -Fq "k1om-mpss-linux-gcc" "$out/$1.log"; }
 build default
 compiled default || fail 'default: object not compiled'
 grep -q -- '-mphinix\|-flto\|-fprofile' "$out/default.log" && fail 'default build carries an S13-19 flag'
-# Fake profile tree (any bytes: this unit has none, so the compiler only warns about a missing profile).
+# One unrelated unit exercises copying and invalidation without a card training job.
 profile=build/s13-19/options-profile
 rm -rf -- "$profile"
 mkdir -p "$profile/nbody/src"
@@ -50,14 +50,26 @@ check phinix 'PHINIX=1' -mphinix -mknc-card=generic
 check phinix-noautopar 'PHINIX=1 PHINIX_AUTOPAR=0' -mphinix -fno-tree-parallelize-loops
 check lto 'LTO=1' -flto -ffat-lto-objects
 check pgo-generate 'PGO=generate' -fprofile-generate -fprofile-update=atomic --param=profile-func-internal-id=1
-check pgo-use "PGO=use PGO_PROFILE=$profile" -fprofile-use -Werror=coverage-mismatch --param=profile-func-internal-id=1
+stage_profile() {
+    make -C mk -f "$makefile" TARGET=card KNC_ROOT="$KNC_ROOT" OUT="../$out" PGO=use PGO_PROFILE="$profile" \
+        "../$out/.pgo-profile" > "$out/$1.log" 2>&1 || { cat "$out/$1.log"; fail "$1"; }
+    cp "$out/.build-options" "$out/$1.build-options"
+}
+stage_profile pgo-use
+for flag in -fprofile-use -Werror=coverage-mismatch -Werror=missing-profile --param=profile-func-internal-id=1; do
+    grep -Fq -- "$flag" "$out/pgo-use.build-options" || fail "use flags lack $flag"
+done
+if make -C mk -f "$makefile" TARGET=card KNC_ROOT="$KNC_ROOT" OUT="../$out" PGO=use PGO_PROFILE="$profile" \
+    "../$out/$object" > "$out/missing.log" 2>&1; then fail 'compiled a science unit with missing feedback'; fi
+grep -q -- 'Werror=missing-profile' "$out/missing.log" && grep -q -- 'profile count data file not found' "$out/missing.log" \
+    || { cat "$out/missing.log"; fail 'unexpected missing-profile diagnostic'; }
 check no-builtin 'NO_BUILTIN=exp' -fno-builtin-exp
 # PGO=use: the profile is copied into OUT and its content hash is a build option (new counters rebuild).
 cmp -s "$profile/nbody/src/nbody_mixeddwarf.c.gcda" "$out/nbody/src/nbody_mixeddwarf.c.gcda" \
     || fail 'pgo-use: profile not copied into OUT'
 grep -q '^pgo-profile [0-9a-f]\{64\}' "$out/pgo-use.build-options" || fail 'pgo-use: no profile hash in .build-options'
 printf 'other counters\n' > "$profile/nbody/src/nbody_mixeddwarf.c.gcda"
-check pgo-use-new "PGO=use PGO_PROFILE=$profile" -fprofile-use
+stage_profile pgo-use-new
 cmp -s "$out/pgo-use.build-options" "$out/pgo-use-new.build-options" && fail 'pgo-use: new counters, same options'
 echo 'PASS pgo-use: profile copied into OUT, its hash recorded, new counters rebuild'
 # A training build in the same OUT starts without the copied counters (libgcov would merge into them).

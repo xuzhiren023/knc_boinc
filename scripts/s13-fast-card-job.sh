@@ -3,6 +3,11 @@
 set -eu
 variant=$1
 shift
+capture_option=
+if [ "${1:-}" = --pgo-capture ]; then
+    capture_option=--lua-debug-libraries
+    shift
+fi
 export OMP_NUM_THREADS=240 OMP_DYNAMIC=FALSE LD_LIBRARY_PATH="$PWD"
 root=$PWD
 hist="$root/OCS_data_2025_north_194.hist"
@@ -31,10 +36,14 @@ run_117676_family real-steps milkyway_nbody.mic
 run_case 40k-steps milkyway_nbody.mic "$@"
 if [ "$variant" != fast-timers ]; then
     export S8_GENERATION_ONLY=1 S8_INITIAL_BODIES="$root/claude-117676.bin"
-    run_117676_family 117676 capture.mic
+    run_117676_family 117676 capture.mic ${capture_option:+"$capture_option"}
     export S8_INITIAL_BODIES="$root/claude-40k.bin"
-    run_case 40k capture.mic "$@"
+    run_case 40k capture.mic ${capture_option:+"$capture_option"} "$@"
 fi
 set -- claude-*.log
-if [ "$variant" != fast-timers ]; then set -- "$@" claude-117676.bin claude-40k.bin; fi
+if [ "$variant" != fast-timers ]; then
+    suffix=
+    [ -z "$capture_option" ] || suffix=.txt
+    set -- "$@" "claude-117676.bin$suffix" "claude-40k.bin$suffix"
+fi
 exec tar -cf - "$@"

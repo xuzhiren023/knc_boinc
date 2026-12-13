@@ -94,7 +94,7 @@ def check_prefix(compiler_txt, prefix):
     text = split_record(Path(compiler_txt).read_text())[0]
     runtimes = [line.split()[-1] for line in text.splitlines() if line.startswith('runtime_sha256=')]
     now = compiler_record(recorded['knc_prefix'], recorded['knc_runtime_prefix'],
-                          identity(recorded['knc_prefix'], recorded['knc_runtime_prefix']), runtimes)
+                          identity(recorded['knc_prefix'], recorded['knc_runtime_prefix'], 'lto1.exe' in recorded['knc_identity']), runtimes)
     for staged, current in zip(text.splitlines(), now.splitlines()):
         if staged != current:
             raise ValueError(f'{compiler_txt}: staged "{staged}" differs from PREFIX {prefix} as installed now '

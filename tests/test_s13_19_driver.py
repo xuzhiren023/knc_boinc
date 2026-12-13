@@ -25,19 +25,8 @@ CORRECTNESS = ['-fopenmp', '-fno-strict-aliasing', '-ffp-contract=off', '-fno-ma
 DROP = os.environ.get('DROP_FLAG')
 ADD = os.environ.get('ADD_FLAG')
 ADD_LINK = os.environ.get('ADD_LINK_FLAG')  # self-test of the non-LTO link check: added to the link's options
-# Flags that let the compiler change floating-point results (round 2). For our correctness flags, any other spelling
-# (-ffp-contract=fast or =on, -fstrict-aliasing, -fmath-errno, -fno-openmp) is refused wherever it appears.
-RELAXING = re.compile(r'^(-Ofast|-ffast-math|-funsafe-math-optimizations|-fassociative-math|-freciprocal-math|'
-                      r'-ffinite-math-only|-fno-signed-zeros|-fno-trapping-math|-fexcess-precision=fast|'
-                      r'-fcx-limited-range|-fcx-fortran-rules|-mdaz-ftz|-mrecip(=.*)?|-mfpmath=.*|'
-                      r'-fsingle-precision-constant|'
-                      # Round 3: x87 precision and IEEE-compliance controls (the card's scalar double is x87).
-                      r'-mno-ieee-fp|-mpc(32|64|80)|-f(no-)?float-store|-fexcess-precision=.*|-mno-fancy-math-387|'
-                      r'-mfancy-math-387|-mno-80387|-msoft-float)$')
-OURS = [(re.compile(r'^-ffp-contract='), '-ffp-contract=off'),
-             (re.compile(r'^-f(no-)?strict-aliasing$'), '-fno-strict-aliasing'),
-             (re.compile(r'^-f(no-)?math-errno$'), '-fno-math-errno'),
-             (re.compile(r'^-f(no-)?openmp$'), '-fopenmp')]
+sys.path.insert(0, str(ROOT / 'packaging'))
+from exact_flags import relaxed
 
 
 def windows(path):
@@ -67,18 +56,10 @@ def tool_line(text, tool):
     return [shlex.split(line) for line in lines]
 
 
-def relaxed(cmd):
-    """Relaxing flags on a tool's command line, and any other spelling of our correctness flags."""
-    bad = [t for t in cmd if RELAXING.match(t)]
-    for pattern, want in OURS:
-        bad += [t for t in cmd if pattern.match(t) and t != want]
-    return bad
-
-
 def expected(cflags):
-    want = list(CORRECTNESS)
+    want = list(CORRECTNESS) + [f for f in cflags if f.startswith('-fno-builtin-')]
     if '-fprofile-use' in cflags:
-        want += ['-fprofile-use', '-Werror=coverage-mismatch']
+        want += ['-fprofile-use', '-Werror=coverage-mismatch', '-Werror=missing-profile']
     if '-fprofile-generate' in cflags:
         want += ['-fprofile-generate', '-fprofile-update=atomic']
     if '-fno-tree-parallelize-loops' in cflags:
@@ -109,15 +90,26 @@ def check(name, build, scratch):
         report.append('{} {}'.format(tool, len(cmd)))
     if '-flto' in cflags:
         # LTO generates the code at link time: compile the probes and link with -v to see lto1's options.
-        driver(cc, cflags + ['-c', 'probe.c', '-o', 'probe.o'], work)
-        driver(cxx, cxxflags + ['-c', 'main.cc', '-o', 'main.o'], work)
-        text = driver(cxx, ldflags + ['-v', 'probe.o', 'main.o', '-lm', '-o', 'probe.mic'], work)
+        if '-fprofile-use' in cflags and (build / 'milkyway_nbody.mic').is_file():
+            # The toy sources have no training data. Relink the real profiled objects and libraries.
+            objects = sorted(p.as_posix() for p in build.rglob('*.o') if p.relative_to(build).parts[0]
+                             in ('nbody', 'milkyway', 'lua', 'dSFMT', 'popt', 'crlibm'))
+            inputs = objects + lines[7].split()
+        else:
+            driver(cc, cflags + ['-c', 'probe.c', '-o', 'probe.o'], work)
+            driver(cxx, cxxflags + ['-c', 'main.cc', '-o', 'main.o'], work)
+            inputs = ['probe.o', 'main.o', '-lm']
+        text = driver(cxx, ldflags + ['-v'] + inputs + ['-o', 'probe.mic'], work)
+        modes = set()
         for cmd in tool_line(text, 'lto1'):
             mode = 'WPA' if any(t.startswith('-fwpa') for t in cmd) else 'LTRANS'
-            missing = [f for f in CORRECTNESS + (['-ftree-parallelize-loops=1'] if '-fno-tree-parallelize-loops'
-                                                  in cflags else []) if f not in cmd]
+            modes.add(mode)
+            required = [f for f in expected(cflags) if f in CORRECTNESS or f.startswith((
+                '-ftree-parallelize-loops=', '-mknc-adaptive-autopar', '-fprofile-'))]
+            missing = [f for f in required if f not in cmd]
             assert not missing, '{}: lto1 ({}) does not receive {}'.format(name, mode, missing)
             assert not relaxed(cmd), '{}: lto1 ({}) receives relaxing flags {}'.format(name, mode, relaxed(cmd))
+        assert modes == {'WPA', 'LTRANS'}, f'{name}: missing LTO phase ({modes})'
         report.append('lto1 WPA+LTRANS')
     else:
         text = driver(cxx, ['-###'] + ldflags + ['probe.o', '-o', 'probe.mic'], work)

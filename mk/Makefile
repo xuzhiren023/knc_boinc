@@ -185,15 +185,15 @@ PGO_PROFILE_ID :=
 ifeq ($(PGO),generate)
 PGO_OPTION_FLAGS := -fprofile-generate -fprofile-update=atomic --param=profile-func-internal-id=1
 else ifeq ($(PGO),use)
-PGO_OPTION_FLAGS := -fprofile-use -Werror=coverage-mismatch --param=profile-func-internal-id=1
-PGO_PROFILE_DIR := $(if $(filter /% %:%,$(PGO_PROFILE)),$(PGO_PROFILE),$(ROOT)/$(PGO_PROFILE))
+PGO_OPTION_FLAGS := -fprofile-use -Werror=missing-profile -Werror=coverage-mismatch --param=profile-func-internal-id=1
+PGO_PROFILE_DIR := $(if $(or $(filter /%,$(PGO_PROFILE)),$(findstring :/,$(PGO_PROFILE))),$(PGO_PROFILE),$(ROOT)/$(PGO_PROFILE))
 ifeq ($(strip $(PGO_PROFILE)),)
 $(error PGO=use needs PGO_PROFILE=<directory of .gcda files laid out like OUT>)
 endif
-PGO_PROFILE_ID := $(shell cd '$(PGO_PROFILE_DIR)' 2>/dev/null && $(TOOLCHAIN)/find . -name '*.gcda' -type f | \
-    $(TOOLCHAIN)/sort | $(TOOLCHAIN)/xargs -r $(TOOLCHAIN)/sha256sum | $(TOOLCHAIN)/sha256sum)
-ifeq ($(filter-out e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 - *-,$(PGO_PROFILE_ID)),)
-$(error PGO_PROFILE $(PGO_PROFILE) holds no .gcda files)
+PROFILE_TOOL := "$(if $(PYTHON),$(PYTHON),python)" ../scripts/s13_19_profile.py
+PGO_PROFILE_ID := $(shell $(PROFILE_TOOL) '$(PGO_PROFILE_DIR)')
+ifeq ($(strip $(PGO_PROFILE_ID)),)
+$(error PGO_PROFILE $(PGO_PROFILE) holds no .gcda files or contains unreadable or empty counters)
 endif
 else ifneq ($(PGO),)
 $(error PGO must be empty, generate or use)
@@ -242,7 +242,7 @@ COMMON_LDFLAGS += $(PGO_OPTION_FLAGS)
 ifeq ($(TARGET),card)
 KNC_LIBEXEC := $(KNC_ROOT)/libexec/gcc/k1om-mpss-linux/16.2.0
 KNC_IDENTITY := $(subst ',,$(shell cd $(KNC_ROOT) && $(TOOLCHAIN)/sha256sum bin/k1om-mpss-linux-gcc.exe \
-    bin/k1om-mpss-linux-g++.exe $(KNC_LIBEXEC)/cc1.exe $(KNC_LIBEXEC)/cc1plus.exe 2>&1; \
+    bin/k1om-mpss-linux-g++.exe $(KNC_LIBEXEC)/cc1.exe $(KNC_LIBEXEC)/cc1plus.exe $(if $(filter 1,$(LTO)),$(KNC_LIBEXEC)/lto1.exe) 2>&1; \
     $(TOOLCHAIN)/cat VERSION 2>/dev/null || echo '(no VERSION file)'))
 endif
 # Track the complete compile/link configuration, including command-line flags, the compiler drivers and (card)
@@ -265,9 +265,11 @@ $(OBJECTS): $(OUT)/.build-options
 # training build (stale .gcda files would be merged into a host training run or read by a later use build).
 ifneq ($(PGO),)
 $(OUT)/.pgo-profile: $(OUT)/.build-options
+ifeq ($(PGO),use)
+	@$(PROFILE_TOOL) '$(PGO_PROFILE_DIR)' --stage '$(OUT)'
+else
 	@$(TOOLCHAIN)/find $(OUT) -name '*.gcda' -type f -delete
-	@$(if $(filter use,$(PGO)),cd '$(PGO_PROFILE_DIR)' && $(TOOLCHAIN)/find . -name '*.gcda' -type f \
-	    -exec $(TOOLCHAIN)/cp --parents {} '$(abspath $(OUT))/' ';')
+endif
 	@echo '$(PGO) $(PGO_PROFILE_ID)' > $@
 $(OBJECTS): $(OUT)/.pgo-profile
 endif

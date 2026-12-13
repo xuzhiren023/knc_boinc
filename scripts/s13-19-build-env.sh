@@ -14,6 +14,7 @@ config_make() {
     shift
     (
         # shellcheck disable=SC2046
+        unset MAKEFLAGS GNUMAKEFLAGS MFLAGS MAKEOVERRIDES MAKEFILES CFLAGS_DF8 DF_VECTOR8_MARGIN DFS_TREE TARGET_FLAGS
         unset $(s13_19_code_vars)
         source "$config"
         # Under Git Bash the MSYS runtime would rewrite /cygdrive values passed to Cygwin make (arguments and

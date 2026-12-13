@@ -37,10 +37,9 @@ check_staged() {  # check_staged DIR JOB: staged files unchanged since the build
     local manifest
     manifest=$(cd "$2" && pwd)/binaries.sha256
     (cd "$1" && sha256sum --quiet -c "$manifest")
-    if [[ -f $1/compiler.txt ]]; then
-        cp "$1/compiler.txt" "$2/"
-        MSYS2_ARG_CONV_EXCL='*' "${PYTHON:-python}" scripts/s13-18-compare.py --check-prefix "$1/compiler.txt" "$prefix"
-    fi
+    [[ -f $1/compiler.txt ]] || { echo "Missing staged compiler.txt in $1; restage with PREFIX=$prefix" >&2; return 1; }
+    cp "$1/compiler.txt" "$2/"
+    MSYS2_ARG_CONV_EXCL='*' "${PYTHON:-python}" scripts/s13-18-compare.py --check-prefix "$1/compiler.txt" "$prefix"
 }
 case $mode in
 identity)
@@ -59,8 +58,18 @@ identity)
         done
         members=(claude-core-small.log claude-real-steps.log claude-40k-steps.log
                  claude-117676.log claude-40k.log claude-117676.bin claude-40k.bin)
+        capture_args=()
+        if grep -Eq '^options=.* PGO=use( |$)' "$out/compiler.txt"; then
+            for input in 117676 40k; do
+                printf '\n' >> "$job/$input.lua"
+                cat tests/s13-19-capture.lua >> "$job/$input.lua"
+            done
+            capture_args=(--pgo-capture)
+            members=(claude-core-small.log claude-real-steps.log claude-40k-steps.log
+                     claude-117676.log claude-40k.log claude-117676.bin.txt claude-40k.bin.txt)
+        fi
         status=0
-        run_card "$job" 3600 scripts/s13-fast-card-job.sh "$variant" "${science[@]}" || status=$?
+        run_card "$job" 3600 scripts/s13-fast-card-job.sh "$variant" "${capture_args[@]}" "${science[@]}" || status=$?
         # card_run appends receipt JSON after program stdout. tar stops at its EOF blocks.
         if (( status == 0 )); then tar -xf "$job/return.tar" -C "$job" "${members[@]}" || status=$?; fi
         runner_status=$status
@@ -74,7 +83,7 @@ train)
     out=$stage/train
     job=$results/train
     # Inputs are validated before any job directory is made (round 2).
-    for file in milkyway_nbody.mic pgo-path.env binaries.sha256; do
+    for file in milkyway_nbody.mic pgo-path.env binaries.sha256 compiler.txt; do
         [[ -f $out/$file ]] || { echo "no staged training program: $out/$file missing" >&2; exit 2; }
     done
     mkdir -p "$results"
@@ -115,8 +124,12 @@ timing)
     # Both arms ship the same runtimes (same PREFIX), so one set is staged.
     for lib in "$stage/A"/*.so*; do cmp -s "$lib" "$stage/$variant/$(basename "$lib")" \
         || { echo "runtime $(basename "$lib") differs between A and $variant" >&2; exit 1; }; done
-    cp "$stage/A/milkyway_nbody.mic" "$job/a.mic"
-    cp "$stage/$variant/milkyway_nbody.mic" "$job/b.mic"
+    # Debug sections stripped (code and data unchanged) so two programs plus the runtimes fit card_run's 64 MiB.
+    objcopy=/c/Users/xuzhi/Documents/gcc_knc/.work/_shared/toolchain/cross/bin/k1om-mpss-linux-objcopy
+    PATH="/c/Users/xuzhi/Documents/gcc_knc/.work/_shared/toolchain/cygwin/bin:$PATH" "$objcopy" --strip-debug \
+        "$stage/A/milkyway_nbody.mic" "$job/a.mic"
+    PATH="/c/Users/xuzhi/Documents/gcc_knc/.work/_shared/toolchain/cygwin/bin:$PATH" "$objcopy" --strip-debug \
+        "$stage/$variant/milkyway_nbody.mic" "$job/b.mic"
     cp "workunits/40k-steps/params.lua" "$job/40k-steps.lua"
     files=(--file "$job/a.mic" --file "$job/b.mic" --file "workunits/40k/$hist" --file "$job/40k-steps.lua")
     for lib in "$stage/A"/*.so*; do files+=(--file "$lib"); done

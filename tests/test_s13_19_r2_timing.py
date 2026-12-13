@@ -32,7 +32,7 @@ def main():
                                 cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
         assert 'gain exceeds pair spread' not in result.stdout and 'at least two' in result.stdout, result.stdout
         print('PASS one A/B pair: no gain verdict ({})'.format(
-            [l for l in result.stdout.splitlines() if 'wall' in l and 'median' in l][0][-60:]))
+            [l for l in result.stdout.splitlines() if 'steps' in l and 'median' in l][0][-60:]))
         fake(scratch / 'two', 'ABBA')
         result = subprocess.run([sys.executable, 'scripts/s13-19-compare.py', 'timing', str(scratch / 'two')],
                                 cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
