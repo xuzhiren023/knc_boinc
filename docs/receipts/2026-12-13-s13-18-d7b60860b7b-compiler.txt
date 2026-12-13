@@ -1,0 +1,12 @@
+KNC_ROOT=/cygdrive/e/gcc_knc/.work/_shared/gcc-knc-16.2.0-d7b60860b7b
+VERSION=(no VERSION file)
+sha256=6f475dc433d65908aa4cf3d6086c725ea7b389a2a8b45f496c27f89fd4d4edfd bin/k1om-mpss-linux-gcc.exe
+sha256=6d1303f0089ccd2ca316697ac141e9de997f0a8a5590bb788e9277d2c9ed1b51 libexec/gcc/k1om-mpss-linux/16.2.0/cc1.exe
+sha256=53cdc163fdd2d5bf39e8879254073be5afb90ae5db8ed05c932cbd2ad6e8943d libexec/gcc/k1om-mpss-linux/16.2.0/cc1plus.exe
+sha256=364061055e2e42068dc1f02c6eeb32807070f66da4831799c4af26a9489b6cc5 lib/gcc/k1om-mpss-linux/16.2.0/libknc_vmath.a
+sha256=e3fe4e1b49dee9ecad247b59f2592b46ffecad5ec1f8208081e075c1a5962003 as (-print-prog-name)
+sha256=92ca3a47c14689f9d0f2238721f7154805a8134e5c58905f870c625a512c9469 ld (-print-prog-name)
+KNC_RUNTIME_ROOT=/cygdrive/e/gcc_knc/.work/_shared/gcc-knc-16.2.0-d7b60860b7b
+runtime_sha256=3689f7778dce429ce1dedbe298bd6fcbb7f2df6338cf3adb28c2c77041c82231 libgcc_s.so.1
+runtime_sha256=bbfc436c412472dcac78ef060a2b81aa40a0742cd2a91d026b1ca3bc736091fb libgomp.so.1
+runtime_sha256=a5d9f96cbce042f0d98d5cac5c4dd1c77b9d7a6176fef0359fa8d105f49a09cf libstdc++.so.6

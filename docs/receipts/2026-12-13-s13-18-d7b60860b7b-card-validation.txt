@@ -1,0 +1,3 @@
+PASS all eight frozen likelihoods on core-small, real-steps, 40k-steps for candidate
+PASS frozen initial bodies (117676, 40k) for candidate
+Release/candidate body comparison pending the other job.

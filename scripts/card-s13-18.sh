@@ -10,6 +10,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/40k-steps-args.sh
+# CARD_RUN_ARGS: extra card_run options, word-split (e.g. --baseline-name NAME to admit an owner-approved card process).
+read -ra card_run_extra <<< "${CARD_RUN_ARGS:-}"
 prefix=${PREFIX:-C:/Users/xuzhi/Documents/gcc_knc/.work/_shared/gcc-knc-16.2.0-ce1f78844d1}
 stage=${STAGE_DIR:-build/s13-18/card}
 results=${RESULTS_DIR:-runs/card/s13-18}
@@ -34,7 +36,7 @@ for variant in ${VARIANTS:-candidate}; do
     members=(claude-core-small.log claude-real-steps.log claude-40k-steps.log
              claude-117676.log claude-40k.log claude-117676.bin claude-40k.bin)
     status=0
-    "${PYTHON:-python}" tools/card_run --benchmark --threads 240 --transfer ssh \
+    "${PYTHON:-python}" tools/card_run --benchmark --threads 240 --transfer ssh "${card_run_extra[@]}" \
         --transport-timeout 300 --stage-timeout 600 --timeout 3600 \
         --receipt "$job/receipt.json" "${files[@]}" scripts/s13-fast-card-job.sh \
         "$variant" "${science[@]}" > "$job/return.tar" 2> "$job/runner.log" || status=$?
