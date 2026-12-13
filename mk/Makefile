@@ -139,9 +139,72 @@ CPPFLAGS += -DNBODY_TREE_VARIANT=$(TREE_VARIANT) -DNBODY_TREE_IDENTITY=$(TREE_ID
 CPPFLAGS += -DNBODY_WALK_LAYOUT=$(WALK_LAYOUT) -DNBODY_WALK_COUNTERS=$(WALK_COUNTERS)
 # PGO is opt-in; both compilation and linking need its runtime flags.
 PGOFLAGS ?=
+# S13-19 build options (the plumbing is Correctness/portability; the options themselves are Performance), all off
+# by default: nothing below adds a flag or a .build-options line unless an option is set.
+#   PHINIX=1          card only: GCC-KNC -mphinix (with -mknc-card=generic) on every object (crlibm included: GCC-KNC never inlines between
+#                     functions built with and without it). PHINIX_AUTOPAR=0 adds -fno-tree-parallelize-loops.
+#   LTO=1             -flto -ffat-lto-objects at compile; -flto=$(LTO_JOBS) at link with the compile flags repeated.
+#   PGO=generate      -fprofile-generate -fprofile-update=atomic (training build; make_package.sh refuses it).
+#   PGO=use           -fprofile-use -Werror=coverage-mismatch with the .gcda tree PGO_PROFILE (a directory laid out
+#                     like OUT, repository-relative or absolute) copied into OUT; its content hash is a build option.
+#   Both PGO stages add --param=profile-func-internal-id=1: profile records are looked up by function number, not
+#   by a hash of the object path, so one training build's profile serves a use build in another OUT directory.
+#   NO_BUILTIN=fn...  -fno-builtin-fn per listed function (exactness opt-out if a math call changes binding).
+PHINIX ?= 0
+PHINIX_AUTOPAR ?= 1
+LTO ?= 0
+# Owner 2026-12-13: at least 12 cores per build. The scripts pass LTO_JOBS=$JOBS explicitly (-flto=N, not the
+# jobserver, which Cygwin make may not hand to the LTO link).
+LTO_JOBS ?= 12
+PGO ?=
+PGO_PROFILE ?=
+NO_BUILTIN ?=
+BUILD_OPTION_FLAGS :=
+ifeq ($(PHINIX),1)
+# (x86 builds with PHINIX=1 are refused by build-config-check's recipe, not here: `make card PHINIX=1` parses this
+# file with the default TARGET=x86 before it recurses with TARGET=card.)
+# -mknc-card=generic: -mphinix alone detects the card model on the build machine (-mknc-card=native); on this Windows
+# host that finds nothing and uses generic. Naming it keeps the code the same on every build machine.
+BUILD_OPTION_FLAGS += -mphinix -mknc-card=generic
+ifeq ($(PHINIX_AUTOPAR),0)
+BUILD_OPTION_FLAGS += -fno-tree-parallelize-loops
+else ifneq ($(PHINIX_AUTOPAR),1)
+$(error PHINIX_AUTOPAR must be 0 or 1)
+endif
+else ifneq ($(PHINIX),0)
+$(error PHINIX must be 0 or 1)
+endif
+BUILD_OPTION_FLAGS += $(addprefix -fno-builtin-,$(NO_BUILTIN))
+ifeq ($(LTO),1)
+BUILD_OPTION_FLAGS += -flto -ffat-lto-objects
+else ifneq ($(LTO),0)
+$(error LTO must be 0 or 1)
+endif
+PGO_OPTION_FLAGS :=
+PGO_PROFILE_ID :=
+ifeq ($(PGO),generate)
+PGO_OPTION_FLAGS := -fprofile-generate -fprofile-update=atomic --param=profile-func-internal-id=1
+else ifeq ($(PGO),use)
+PGO_OPTION_FLAGS := -fprofile-use -Werror=missing-profile -Werror=coverage-mismatch --param=profile-func-internal-id=1
+PGO_PROFILE_DIR := $(if $(or $(filter /%,$(PGO_PROFILE)),$(findstring :/,$(PGO_PROFILE))),$(PGO_PROFILE),$(ROOT)/$(PGO_PROFILE))
+ifeq ($(strip $(PGO_PROFILE)),)
+$(error PGO=use needs PGO_PROFILE=<directory of .gcda files laid out like OUT>)
+endif
+PROFILE_TOOL := "$(if $(PYTHON),$(PYTHON),python)" ../scripts/s13_19_profile.py
+PGO_PROFILE_ID := $(shell $(PROFILE_TOOL) '$(PGO_PROFILE_DIR)')
+ifeq ($(strip $(PGO_PROFILE_ID)),)
+$(error PGO_PROFILE $(PGO_PROFILE) holds no .gcda files or contains unreadable or empty counters)
+endif
+else ifneq ($(PGO),)
+$(error PGO must be empty, generate or use)
+endif
 CFLAGS := $(PGOFLAGS) $(COMMON_CFLAGS) $(TARGET_FLAGS) $(C_LANGUAGE_FLAGS)
 CFLAGS += $(CFLAGS_DF8)
 CXXFLAGS := $(PGOFLAGS) $(COMMON_CFLAGS) $(TARGET_FLAGS) $(CXX_LANGUAGE_FLAGS)
+ifneq ($(strip $(BUILD_OPTION_FLAGS) $(PGO_OPTION_FLAGS)),)
+CFLAGS += $(PGO_OPTION_FLAGS) $(BUILD_OPTION_FLAGS)
+CXXFLAGS += $(PGO_OPTION_FLAGS) $(BUILD_OPTION_FLAGS)
+endif
 # S13-15 Correctness/portability: extra compile flags for one build (the shareable x86 build passes
 # -ffile-prefix-map so no build-machine path is embedded). Empty by default: default flags unchanged.
 EXTRA_CFLAGS ?=
@@ -163,13 +226,23 @@ CFLAGS += -mveclibabi=knc
 endif
 endif
 COMMON_LDFLAGS += $(PGOFLAGS)
+# S13-19: the link repeats the option flags. With LTO the code is generated at link time, so the link also gets the
+# compile flags (optimization level, target, -fno-strict-aliasing, -ffp-contract=off, -fno-math-errno, the DF8 vector
+# math ABI) and runs at most LTO_JOBS LTRANS jobs.
+ifeq ($(LTO),1)
+COMMON_LDFLAGS += $(filter-out -flto -ffat-lto-objects,$(BUILD_OPTION_FLAGS)) -flto=$(LTO_JOBS) \
+    $(COMMON_CFLAGS) $(TARGET_FLAGS) $(CFLAGS_DF8) $(EXTRA_CFLAGS)
+else
+COMMON_LDFLAGS += $(BUILD_OPTION_FLAGS)
+endif
+COMMON_LDFLAGS += $(PGO_OPTION_FLAGS)
 .PHONY: x86 card program
 # S13-18: the card compiler's identity (driver, cc1 and cc1plus hashes, VERSION text), so a prefix reinstalled in
 # place at the same KNC_ROOT path also rebuilds every object. Hashed once per make invocation.
 ifeq ($(TARGET),card)
 KNC_LIBEXEC := $(KNC_ROOT)/libexec/gcc/k1om-mpss-linux/16.2.0
 KNC_IDENTITY := $(subst ',,$(shell cd $(KNC_ROOT) && $(TOOLCHAIN)/sha256sum bin/k1om-mpss-linux-gcc.exe \
-    bin/k1om-mpss-linux-g++.exe $(KNC_LIBEXEC)/cc1.exe $(KNC_LIBEXEC)/cc1plus.exe 2>&1; \
+    bin/k1om-mpss-linux-g++.exe $(KNC_LIBEXEC)/cc1.exe $(KNC_LIBEXEC)/cc1plus.exe $(if $(filter 1,$(LTO)),$(KNC_LIBEXEC)/lto1.exe) 2>&1; \
     $(TOOLCHAIN)/cat VERSION 2>/dev/null || echo '(no VERSION file)'))
 endif
 # Track the complete compile/link configuration, including command-line flags, the compiler drivers and (card)
@@ -177,12 +250,29 @@ endif
 # experiments must not silently reuse objects from another variant.
 .PHONY: build-config-check
 build-config-check:
+	@$(if $(and $(filter 1,$(PHINIX)),$(filter-out card,$(TARGET))),echo 'PHINIX=1 is the card build only (-mphinix is a GCC-KNC option)' >&2; exit 1,:)
+# S13-19 round 2: each value is single-quoted for the shell with its own single quotes escaped, so the card link's
+# -rpath,'$$ORIGIN:$$ORIGIN/../lib' is recorded as make passes it to the shell, not with $$ORIGIN expanded away.
+shell_quote = '$(subst ','\'',$(1))'
 $(OUT)/.build-options: build-config-check
 	@$(TOOLCHAIN)/mkdir -p $(OUT)
-	@printf '%s\n' '$(CC)' '$(CXX)' '$(KNC_IDENTITY)' '$(CPPFLAGS)' '$(CFLAGS)' '$(CXXFLAGS)' '$(COMMON_LDFLAGS)' '$(COMMON_LDLIBS)' > $@.tmp
+	@printf '%s\n' $(foreach value,CC CXX KNC_IDENTITY CPPFLAGS CFLAGS CXXFLAGS COMMON_LDFLAGS COMMON_LDLIBS,$(call shell_quote,$($(value)))) > $@.tmp
+	@$(if $(PGO_PROFILE_ID),printf 'pgo-profile %s\n' '$(PGO_PROFILE_ID)' >> $@.tmp)
 	@$(TOOLCHAIN)/cmp -s $@.tmp $@ || $(TOOLCHAIN)/cp $@.tmp $@
 	@$(TOOLCHAIN)/rm -f $@.tmp
 $(OBJECTS): $(OUT)/.build-options
+# S13-19 PGO: OUT holds exactly the use build's profile (copied from PGO_PROFILE) and no counters at all in a
+# training build (stale .gcda files would be merged into a host training run or read by a later use build).
+ifneq ($(PGO),)
+$(OUT)/.pgo-profile: $(OUT)/.build-options
+ifeq ($(PGO),use)
+	@$(PROFILE_TOOL) '$(PGO_PROFILE_DIR)' --stage '$(OUT)'
+else
+	@$(TOOLCHAIN)/find $(OUT) -name '*.gcda' -type f -delete
+endif
+	@echo '$(PGO) $(PGO_PROFILE_ID)' > $@
+$(OBJECTS): $(OUT)/.pgo-profile
+endif
 # Reusing an OUT directory must not silently keep the other macro setting.
 .PHONY: phase-config-check
 phase-config-check:

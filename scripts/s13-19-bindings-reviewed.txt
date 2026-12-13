@@ -1,0 +1,21 @@
+# S13-19 reviewed math call-site differences against variant A (scripts/s13-19-symbols.py, make_package.sh's gate).
+# Format: VARIANT_REGEX FILE:LINE CALLEE A_COUNT VARIANT_COUNT  # reason
+# An entry accepts exactly that count change for the variants its regex fully matches; any other difference fails.
+# Reviewed 2026-12-13 on gcc-knc-16.2.0-e4d25257330 (lead to confirm). The callee set is unchanged in every entry
+# (the same glibc entry point, no __knc_vmath_* added); the changes come from LTO dropping dead functions and
+# inlining or cloning live ones differently. Bit-identity itself is proven by the card identity job, not here.
+(L|PnL|PL|LG|PnLG|PLG) third_party/milkywayathome_client_196/nbody/src/nbody_virial.c:25 pow@plt 6 0  # dead: nbCalculateVirial's only caller nbCalculateEps2 is an unused static
+(L|PnL|PL|LG|PnLG|PLG) third_party/milkywayathome_client_196/nbody/src/nbody_virial.c:26 pow@plt 6 0  # dead: as nbody_virial.c:25
+(L|PnL|PL|LG|PnLG|PLG) third_party/milkywayathome_client_196/nbody/src/nbody_virial.c:33 pow@plt 5 0  # dead: as nbody_virial.c:25
+(L|PnL|PL|LG|PnLG|PLG) third_party/milkywayathome_client_196/nbody/src/nbody_virial.c:34 pow@plt 5 0  # dead: as nbody_virial.c:25
+(L|PnL|PL|LG|PnLG|PLG) third_party/milkywayathome_client_196/nbody/src/nbody_mass.c:74 round@plt 1 0  # dead: probability_match has no caller (LTO drops it); round is exact anyway
+(L|PnL|PL|LG|PnLG|PLG) third_party/milkywayathome_client_196/nbody/src/nbody_coordinates.c:111 atan2@plt 1 0  # dead: nbXYZToLambda has no caller (LTO drops it)
+(L|PnL|PL|LG|PnLG|PLG) third_party/milkywayathome_client_196/nbody/src/nbody_coordinates.c:30 atan2@plt 5 8  # cartesianToLbr_rad inlined into other callers (nbXYZToLambda copy dead)
+(L|PnL|PL|LG|PnLG|PLG) third_party/milkywayathome_client_196/nbody/src/nbody_coordinates.c:31 atan2@plt 4 7  # as nbody_coordinates.c:30
+(L|PnL|PL|LG|PnLG|PLG) third_party/milkywayathome_client_196/nbody/src/nbody_coordinates.c:161 atan2@plt 1 3  # nbXYZToLambdaBeta (isra clone) inlined into more callers
+(L|PnL|PL|LG|PnLG|PLG) third_party/milkywayathome_client_196/nbody/src/nbody_king_model.c:91 erf@plt 2 8  # kingDensityFromPsi inlined into more callers (king_pot, kingDimlessRho, get_density)
+(L|LG) third_party/milkywayathome_client_196/nbody/src/nbody_king_model.c:91 exp@plt 2 8  # as erf at the same line
+(PnL|PL|PnLG|PLG) third_party/milkywayathome_client_196/nbody/src/nbody_king_model.c:91 exp@plt 2 9  # as erf, plus one dead call in king_pot: under -fno-builtin-exp exp is an opaque external, so GCC keeps a call whose result is unused (its erf partner, a builtin, was deleted); zmm0 is not read after it (objdump of king_pot, 2026-12-13)
+(L|PnL|PL|LG|PnLG|PLG) third_party/milkywayathome_client_196/nbody/src/nbody_orbit_integrator.c:108 round@plt 1 0  # nbReverseOrbit_LMC inlined into luaReverseOrbit_LMC; its round call keeps no line (round is exact)
+(L|PnL|PL|LG|PnLG|PLG) third_party/milkywayathome_client_196/nbody/src/nbody_potential.c:458 sincos@plt 4 2  # orbitingBarAccel kept as one isra clone instead of two inlined copies
+(L|PnL|PL|LG|PnLG|PLG) third_party/milkywayathome_client_196/nbody/src/nbody_bessel.c:178 sincos@plt 0 1  # besselJ1's sin/cos pair: one inlined copy's sincos is attributed to line 178, not 179

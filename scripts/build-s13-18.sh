@@ -12,6 +12,8 @@ shared=/c/Users/xuzhi/Documents/gcc_knc/.work/_shared
 export PATH="$shared/toolchain/cygwin/bin:$PATH" PYTHONDONTWRITEBYTECODE=1
 # Cygwin tools take /cygdrive paths; Git Bash must not rewrite them.
 export MSYS2_ARG_CONV_EXCL='*'
+# Owner 2026-12-13: builds use at least 12 cores; JOBS (default 12) is make -j and the LTO link's -flto=N.
+JOBS=${JOBS:-12}
 mkdir -p build/tmp build/s13-18/card build/s13/exactness
 export TMPDIR="$PWD/build/tmp" TMP="$PWD/build/tmp" TEMP="$PWD/build/tmp"
 prefix=$(cygpath -u "${PREFIX:-C:/Users/xuzhi/Documents/gcc_knc/.work/_shared/gcc-knc-16.2.0-ce1f78844d1}")
@@ -43,7 +45,7 @@ for variant in ${VARIANTS:-candidate}; do
     out=build/s10/card-release$tag
     # The capture program links the package build's objects except the observed generator unit.
     # KNC_ROOT goes on the command line: Git Bash rewrites /cygdrive paths in the environment of Cygwin make.
-    (source "$config" && make -C mk -j8 -f ../tests/s13-exactness.mk TARGET=card KNC_ROOT="$KNC_ROOT" OUT="../$out" capture) \
+    (source "$config" && make -C mk -j"$JOBS" LTO_JOBS="$JOBS" -f ../tests/s13-exactness.mk TARGET=card KNC_ROOT="$KNC_ROOT" OUT="../$out" capture) \
         > "$out/capture-build.log" 2>&1 || { tail -15 "$out/capture-build.log" >&2; exit 1; }
     "${PYTHON:-python}" "$lint" "$out/capture.mic" > "$out/capture.lint" 2>&1 || { cat "$out/capture.lint" >&2; exit 1; }
     # Test program, not shipped: a flagged S16-78 site is recorded for the lead, not fatal.

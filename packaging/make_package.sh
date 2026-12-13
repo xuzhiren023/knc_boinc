@@ -6,6 +6,9 @@ cd "$(dirname "$0")/.."
 drive=/c
 [[ ! -d /cygdrive/c ]] || drive=/cygdrive/c
 export PATH="$drive/Users/xuzhi/Documents/gcc_knc/.work/_shared/toolchain/cygwin/bin:$PATH"
+# Owner 2026-12-13: builds use at least 12 cores; JOBS (default 12) is make -j and the LTO link's -flto=N.
+JOBS=${JOBS:-12}
+export JOBS
 mkdir -p build/tmp
 export TMPDIR="$PWD/build/tmp" TMP="$PWD/build/tmp" TEMP="$PWD/build/tmp"
 # Sources must already have been fetched/patched with scripts/fetch.sh.
@@ -55,8 +58,35 @@ MSYS2_ARG_CONV_EXCL='*' "${PYTHON:-python}" packaging/check_package.py --check-p
     echo "Refusing to build: the installed compiler or runtimes differ from the pins in $config (above)." >&2
     exit 1
 }
+# S13-19: an instrumented (PGO=generate) or relaxed-math config is refused before anything is built.
+MSYS2_ARG_CONV_EXCL='*' "${PYTHON:-python}" packaging/check_package.py --check-options "$config" || {
+    echo "Refusing to build: $config is not a packageable build configuration (above)." >&2
+    exit 1
+}
+# S13-19 round 2/3: a config whose build options differ in ANY way from its profile's release config (OPTFLAGS and
+# PGOFLAGS included: OPTFLAGS alone moves exp between glibc and __knc_vmath_exp_8) is only packaged after its math
+# call bindings are compared with a release reference build. BINDING_REFERENCE names it: a package or staged
+# directory whose compiler.txt records the release options and this config's KNC_ROOT, never this package itself
+# (e.g. build/s13-19/card/A). Checked here, before anything is built.
+s13_19_options=$(MSYS2_ARG_CONV_EXCL='*' "${PYTHON:-python}" packaging/check_package.py --options "$config")
+release_options=$(MSYS2_ARG_CONV_EXCL='*' "${PYTHON:-python}" packaging/check_package.py --options "config/$profile.env")
+binding_reference=
+if [[ $s13_19_options != "$release_options" ]]; then
+    binding_reference=${BINDING_REFERENCE:-}
+    [[ -n $binding_reference && -e $binding_reference ]] || {
+        echo "Refusing to build: $config's options (${s13_19_options#options=}) differ from config/$profile.env's" \
+             "(${release_options#options=}); set BINDING_REFERENCE to the release reference build (package or" \
+             "staged directory) to compare its math bindings against" >&2
+        exit 1
+    }
+    MSYS2_ARG_CONV_EXCL='*' "${PYTHON:-python}" packaging/check_package.py --check-reference "$binding_reference" \
+        --config "$config" --package "dist/milkyway_package$suffix" || {
+        echo "Refusing to build: BINDING_REFERENCE $binding_reference is not a usable release reference (above)" >&2
+        exit 1
+    }
+fi
 bash scripts/build-release.sh "$profile" ${tag:+"$config"}
-make -C mk -j8 knc-wrapper graphics
+make -C mk -j"$JOBS" knc-wrapper graphics
 stage="dist/card$suffix"
 KNC_RUNTIME_ROOT=$runtime_mixed bash scripts/package_card.sh "build/s10/card-$profile$tag/milkyway_nbody.mic" "$stage"
 package="dist/milkyway_package$suffix"
@@ -78,8 +108,17 @@ echo "$profile" > "$package/release-profile.txt"
 # installed app version and the installer's inventory check covers it. check_package.py recomputes it from $config.
 runtimes=()
 for lib in "$package"/*.so*; do runtimes+=("$(basename "$lib")"); done
-MSYS2_ARG_CONV_EXCL='*' "${PYTHON:-python}" packaging/check_package.py --record "$knc_root" "$runtime_root" \
+MSYS2_ARG_CONV_EXCL='*' "${PYTHON:-python}" packaging/check_package.py --config "$config" --record "$knc_root" "$runtime_root" \
     "${runtimes[@]}" > "$package/compiler.txt"
+# S13-19: the build options (from $config) and the compile and link flags the build used (mk/Makefile's
+# .build-options lines 5-7, plus the PGO profile hash), checked against $config by check_package.py.
+options=build/s10/card-$profile$tag/.build-options
+MSYS2_ARG_CONV_EXCL='*' "${PYTHON:-python}" packaging/check_package.py --options "$config" >> "$package/compiler.txt"
+sed -n '5s/^/cflags=/p; 6s/^/cxxflags=/p; 7s/^/ldflags=/p; s/^pgo-profile /pgo_profile=/p' "$options" \
+    >> "$package/compiler.txt"
+# Bind this receipt to the linker output, independently of the staging copies.
+program_hash=$(sha256sum < "build/s10/card-$profile$tag/milkyway_nbody.mic")
+printf 'program_sha256=%s\n' "${program_hash%% *}" >> "$package/compiler.txt"
 # Flat project-directory files: BOINC file_info names are basenames.
 sed 's/^package_dir=card$/package_dir=./' config/knc_wrapper.cfg.example > "$package/knc_wrapper.cfg.example"
 # Resolve Cygwin runtime imports transitively from the supplied host toolchain.
@@ -137,6 +176,25 @@ from xml.dom import minidom
     minidom.parseString(ET.tostring(root)).toprettyxml(indent='  '), encoding='utf-8')
 PY
 MSYS2_ARG_CONV_EXCL='*' "${PYTHON:-python}" packaging/check_package.py "$package" --config "$config"
+# S13-19 round 2: every library and versioned symbol the card program and its runtimes import must resolve in the
+# shipped runtimes or the card's own glibc and loader (the -mphinix autopar entry points GOMP_knc_*@GOMP_KNC_1.0 exist
+# only in a GCC-KNC libgomp that has them).
+MSYS2_ARG_CONV_EXCL='*' "${PYTHON:-python}" packaging/check_package.py --check-imports "$package" || {
+    echo "Refusing package: $package imports what neither its runtimes nor the card provide (above)" >&2
+    exit 1
+}
+# S13-19 round 2: math call bindings per source line, callee and count equal the reference's (any libm ->
+# __knc_vmath_* rebinding, folded or new call refuses the package unless reviewed in
+# scripts/s13-19-bindings-reviewed.txt).
+if [[ -n $binding_reference ]]; then
+    MSYS2_ARG_CONV_EXCL='*' "${PYTHON:-python}" scripts/s13-19-symbols.py --program "$package" \
+        --reference "$binding_reference" --name "${tag#-}" > "$package.bindings.txt" 2>&1 || {
+        grep -E '^(FAIL|DIFF)' "$package.bindings.txt" >&2
+        echo "Refusing package: math call bindings differ from $binding_reference (full report: $package.bindings.txt)" >&2
+        exit 1
+    }
+    tail -1 "$package.bindings.txt"
+fi
 # GCC-KNC S16-78 (2026-11-28): the k1om assembler can encode a short jknzd/jkzd mask branch with displacement 0,
 # silently dropping scatter/gather retry lanes (wrong results). Refuse any card file with a flagged site until the
 # fixed toolchain is installed and qualified for our release. The checker is GCC-KNC's maintained tool (gcc_knc main,
