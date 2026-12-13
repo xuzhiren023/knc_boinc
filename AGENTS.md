@@ -30,6 +30,6 @@ You implement one ticket from `work/tickets/`. The ticket is the only channel to
   protocol. Performance: scheduling, parallelism, layout, vectorization, fast paths (all behind an off-by-default
   option). Instrumentation: timers, counters. Name the class in patches/README.md for each new patch.
 - Host load (workstation, 48 logical CPUs, since 2026-11-18; the laptop rule of 2026-11-17 was 4 cores): card DMA
-  uploads fail when the host is saturated, and other engineers run beside you. Your session is pinned to 14 logical
-  CPUs. Keep your host work inside them: `make -j8`, x86 test runs with `OMP_NUM_THREADS=8` (state it when you
-  report timings), one heavy job at a time. Full 117676 x86 runs only when a ticket asks for one.
+  uploads fail when the host is saturated, and other engineers run beside you. Builds use at least 12 cores (owner
+  2026-12-13): `make -j"$JOBS"` with JOBS defaulting to 12 (was `make -j8`; sessions are not CPU-pinned), x86 test
+  runs with `OMP_NUM_THREADS=8` (state it when you report timings), one heavy job at a time. Full 117676 x86 runs only when a ticket asks for one.
