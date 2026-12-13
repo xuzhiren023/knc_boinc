@@ -21,6 +21,7 @@ mkdir -p "$slot"
 cp "$config" "$slot/knc_wrapper.cfg"
 cp workunits/40k/params.lua "$slot/params.lua"
 cp workunits/40k/OCS_data_2025_north_194.hist "$slot/input.hist"
+[[ -z $(tail -c1 "$slot/knc_wrapper.cfg") ]] || echo >> "$slot/knc_wrapper.cfg"  # the installed config may lack a final newline
 cat >> "$slot/knc_wrapper.cfg" <<CFG
 package_dir=$(cygpath -am "$root/$package")
 app=milkyway_nbody.mic

@@ -1,0 +1,19 @@
+<search_application> milkyway_nbody 1.96 Linux x86_64 double  OpenMP, Crlibm </search_application>
+Using OpenMP 240 max threads on a system with 240 processors
+Running MilkyWay@home Nbody v1.96
+Optimal Baryon Softening Length = 0.001082646141897 kpc, Upper bound = 0.014486257408202 kpc, Lower bound = 0.000080912732360 kpc
+Optimal Dark Matter Softening Length = 0.003216275305784 kpc, Upper bound = 0.050257746034973 kpc, Lower bound = 0.000205827512348 kpc
+Optimal Dark Matter-Baryon Softening Length = 0.001726751379198 kpc, Upper bound = 0.014486257408202 kpc, Lower bound = 0.000205827512348 kpc
+Dwarf Initial Position: [-31.702649386772435,58.788455839742220,13.361778886536962]
+Dwarf Initial Velocity: [74.145851080964931,7.264324162270662,-73.039816118370226]
+Initial LMC position: [53.827058303487682,548.838389191829378,41.110016871196883]
+Initial LMC velocity: [-1.699419823897444,-64.065325317255571,-36.040917402699534]
+KNC snapshot writes=298 cost_seconds=1.082835389
+<search_likelihood>-45.370092407798445</search_likelihood>
+<search_likelihood_EMD>-7.332043812669791</search_likelihood_EMD>
+<search_likelihood_Mass>-0.896478859936476</search_likelihood_Mass>
+<search_likelihood_Beta>-3.597332654132178</search_likelihood_Beta>
+<search_likelihood_BetaAvg>-8.205690056839062</search_likelihood_BetaAvg>
+<search_likelihood_VelAvg>-7.198794987502359</search_likelihood_VelAvg>
+<search_likelihood_Dist>-7.278414891875574</search_likelihood_Dist>
+<search_likelihood_Momentum>-10.861337144842999</search_likelihood_Momentum>
