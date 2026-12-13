@@ -95,17 +95,14 @@ PY
 # fixed toolchain is installed and qualified for our release. The checker is GCC-KNC's maintained tool (gcc_knc main,
 # read-only); it finds the cross objdump from its checkout's toolchain manifest and runs under Git Bash or Cygwin.
 # Its exit status is the contract: 0 clean, 1 flagged sites, 2 error. Anything but 0 refuses the package.
-# A relative script path reads the same to Windows and Cygwin Python, from Git Bash or Cygwin bash. Test the file, not
-# the directory: the toolchain's Cygwin root has a stray empty /c/Users/... tree. The relative path is plain string
-# work on $PWD, so no MSYS argument conversion is involved. Windows paths are case-insensitive and $PWD may spell the
-# drive /C/..., so the common prefix is found ignoring case and cut by length.
-kbranch_root=/c/Users/xuzhi/Documents/gcc_knc
-[[ -f $kbranch_root/tools/check_kbranch.py ]] || kbranch_root=/cygdrive/c/Users/xuzhi/Documents/gcc_knc
-kbranch_common=$PWD kbranch=
-shopt -s nocasematch
-while [[ $kbranch_root/ != "$kbranch_common"/* ]]; do kbranch_common=${kbranch_common%/*} kbranch+=../; done
-shopt -u nocasematch
-kbranch+=${kbranch_root:${#kbranch_common}+1}/tools/check_kbranch.py
+# The checker path is spelled for the Python that runs it (Cygwin Python reads C:/... as relative), not derived from
+# $PWD: the repository is on E: (C:\Users\xuzhi\Documents\knc-boinc is a junction to it) and gcc_knc is on C:.
+# MSYS2_ARG_CONV_EXCL stops Git Bash rewriting either spelling. A failed probe falls to the Windows spelling, and a
+# wrong spelling makes the checker fail to start, which refuses the package.
+case $(MSYS2_ARG_CONV_EXCL='*' "${PYTHON:-python}" -c 'import sys; print(sys.platform)' 2>/dev/null) in
+    cygwin*) kbranch=/cygdrive/c/Users/xuzhi/Documents/gcc_knc/tools/check_kbranch.py ;;
+    *) kbranch=C:/Users/xuzhi/Documents/gcc_knc/tools/check_kbranch.py ;;
+esac
 for card_file in "$package/milkyway_nbody.mic" "$package"/*.so*; do
     if ! report=$(MSYS2_ARG_CONV_EXCL='*' "${PYTHON:-python}" "$kbranch" "$card_file" 2>&1); then
         printf '%s\n' "$report" >&2
