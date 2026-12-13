@@ -8,7 +8,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests'))
 sys.path.insert(0, str(ROOT / 'packaging'))
-from check_package import compiler_record, identity
+from check_package import compiler_record, identity, split_record
 from compare_initial_bodies import BODY, compare
 from test_40k_steps import likelihoods
 
@@ -90,7 +90,8 @@ def check_prefix(compiler_txt, prefix):
             raise ValueError(f'{compiler_txt}: {key} {recorded[key]} is not PREFIX {prefix}; '
                              f'rebuild with PREFIX={prefix} bash scripts/build-s13-18.sh')
     # Same path is not enough: the prefix may have been reinstalled in place since the candidate was staged.
-    text = Path(compiler_txt).read_text()
+    # S13-19: the build option and flag lines after the identity block are not part of the prefix identity.
+    text = split_record(Path(compiler_txt).read_text())[0]
     runtimes = [line.split()[-1] for line in text.splitlines() if line.startswith('runtime_sha256=')]
     now = compiler_record(recorded['knc_prefix'], recorded['knc_runtime_prefix'],
                           identity(recorded['knc_prefix'], recorded['knc_runtime_prefix']), runtimes)

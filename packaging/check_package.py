@@ -6,6 +6,17 @@ config/<release-profile>.env, or --config FILE) names the prefixes (KNC_ROOT, KN
 qualified identity (KNC_VERSION, KNC_SHA256_*). The checker refuses a package whose compiler.txt or card runtimes
 differ from the pins; --check-pins refuses an installed prefix that drifted from them (make_package.sh runs it
 before building); --pins prints the pin block of an installed prefix.
+
+S13-19: compiler.txt also records the build options (OPTFLAGS, PHINIX, PHINIX_AUTOPAR, LTO, PGO, NO_BUILTIN,
+PGOFLAGS) and the compile and link flags the build actually used (mk/Makefile's .build-options). The checker refuses
+a package whose options differ from the config's, whose flags do not carry what the options imply or lose a
+correctness flag, and any instrumented (profile-generating) card program; --check-options refuses an instrumented
+config before a build.
+
+S13-19 round 2: a PHINIX=1 config must opt scalar exp out (NO_BUILTIN contains exp: -mphinix redirects exp to
+__knc_vmath_exp_1), the recorded -fno-builtin-* set must equal the config's NO_BUILTIN exactly, and --check-imports
+refuses a package whose card program or shipped runtimes need a library or a versioned symbol that neither the
+package nor the card's own glibc and loader (the k1om sysroot, KNC_CARD_SYSROOT) provides.
 """
 import argparse
 import hashlib
@@ -27,10 +38,32 @@ TOOLS = [('KNC_SHA256_AS', 'as'), ('KNC_SHA256_LD', 'ld')]
 RUNTIMES = [('KNC_SHA256_LIBGCC_S', 'libgcc_s.so.1'), ('KNC_SHA256_LIBGOMP', 'libgomp.so.1'),
             ('KNC_SHA256_LIBSTDCXX', 'libstdc++.so.6')]
 PINS = ['KNC_VERSION'] + [k for k, _ in COMPILER_FILES + TOOLS + RUNTIMES]
+# S13-19 build options and their mk/Makefile defaults (an unset option is its default).
+OPTIONS = [('OPTFLAGS', '-O2'), ('PHINIX', '0'), ('PHINIX_AUTOPAR', '1'), ('LTO', '0'), ('PGO', ''),
+           ('NO_BUILTIN', ''), ('PGOFLAGS', '')]
+# Every compile carries these (mk/sources.mk); results must stay bit-identical to stock, so nothing may relax them.
+CORRECTNESS_FLAGS = ['-fopenmp', '-fno-strict-aliasing', '-ffp-contract=off', '-fno-math-errno']
+RELAXING_FLAGS = re.compile(r'^(-Ofast|-ffast-math|-funsafe-math-optimizations|-fassociative-math|-freciprocal-math|'
+                            r'-ffp-contract=(fast|on)|-fstrict-aliasing|-fmath-errno|-fno-openmp|-fexcess-precision=fast|'
+                            r'-ffinite-math-only|-fno-signed-zeros|-fno-trapping-math|-fcx-limited-range)$')
+INSTRUMENTING_FLAGS = re.compile(r'^(-fprofile-generate(=.*)?|-fprofile-arcs|--coverage|-fprofile-instr-generate.*)$')
+# Record lines after the identity block: options=, then the .build-options compile and link flag lines.
+FLAG_KEYS = ('options', 'cflags', 'cxxflags', 'ldflags', 'pgo_profile')
 NO_VERSION = '(no VERSION file)'
 # The GCC-KNC prefixes keep Cygwin symlinks (libgomp.so.1 -> libgomp.so.1.0.0) that native Windows Python cannot
 # open; Cygwin cat follows them. The Cygwin driver also needs this directory on PATH.
 CYGWIN_BIN = os.environ.get('KNC_CYGWIN_BIN', 'C:/Users/xuzhi/Documents/gcc_knc/.work/_shared/toolchain/cygwin/bin')
+# S13-19 round 2: the card's own libraries (MPSS glibc 2.21 and its loader), as in the k1om cross sysroot; a card
+# program may need these without shipping them, and nothing else.
+CARD_SYSROOT = os.environ.get('KNC_CARD_SYSROOT', 'C:/Users/xuzhi/Documents/gcc_knc/.work/_shared/toolchain/sysroot')
+CARD_SYSTEM_LIBS = ('ld-linux-k1om.so.2', 'libc.so.6', 'libm.so.6', 'libpthread.so.0', 'libdl.so.2', 'librt.so.1')
+READELF = os.environ.get('KNC_READELF',
+                         'C:/Users/xuzhi/Documents/gcc_knc/.work/_shared/toolchain/cross/bin/k1om-mpss-linux-readelf')
+# Every -fno-builtin / -fbuiltin spelling, and the flags that switch builtins off wholesale (round 3: -ffreestanding,
+# -fno-hosted, bare -fno-builtin): the set must be exactly the config's NO_BUILTIN.
+BUILTIN_FLAG = re.compile(r'^(-f(no-)?builtin(-.*)?|-f(no-)?freestanding|-f(no-)?hosted)$')
+# Every profile-feedback spelling (round 3): only the PGO option may add one, and only the bare -fprofile-use.
+PROFILE_FLAG = re.compile(r'^(-f(no-)?(profile|auto-profile|branch-probabilities|test-coverage|coverage)\S*|--coverage)$')
 
 
 def require(condition, message):
@@ -87,6 +120,14 @@ def load_config(path, values=None):
             load_config(path.parent / sourced.group(1), values)
             continue
         exported = re.fullmatch(r'export (KNC_ROOT|KNC_RUNTIME_ROOT|{})=(.*)'.format('|'.join(PINS)), line)
+        option = re.fullmatch(r'export ({})=(.*)'.format('|'.join(k for k, _ in OPTIONS)), line)
+        if option:
+            key, value = option.groups()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in '"\'':
+                value = value[1:-1]
+            require('$' not in value and '`' not in value, 'unsupported {} value in {}'.format(key, path))
+            values['option:' + key] = ' '.join(value.split())
+            continue
         if exported:
             key, value = exported.groups()
             if len(value) >= 2 and value[0] == value[-1] and value[0] in '"\'':
@@ -128,6 +169,216 @@ def identity(knc_root, runtime_root):
 def pin_block(values):
     lines = ["export KNC_VERSION='{}'".format(values['KNC_VERSION'].replace('\n', '\\n'))]
     return '\n'.join(lines + ['export {}={}'.format(key, values[key]) for key in PINS[1:]]) + '\n'
+
+
+def options_line(values):
+    """compiler.txt's options= line from a loaded config (unset options take their mk/Makefile defaults)."""
+    return 'options=' + ' '.join('{}={}'.format(key, values.get('option:' + key, default)) for key, default in OPTIONS)
+
+
+def check_options(config):
+    """Refuse an instrumented (profile-generating) or relaxed-math config before anything is built."""
+    values = load_config(pathlib.Path(config).as_posix())
+    options = dict((key, values.get('option:' + key, default)) for key, default in OPTIONS)
+    require(options['PGO'] != 'generate',
+            '{}: PGO=generate is a training build (profile counters, libgcov); it is never packaged'.format(config))
+    for key in ('PGOFLAGS', 'OPTFLAGS'):
+        for flag in options[key].split():
+            require(not INSTRUMENTING_FLAGS.match(flag), '{}: {} carries the instrumenting flag {}; an instrumented '
+                    'build is never packaged'.format(config, key, flag))
+            require(not RELAXING_FLAGS.match(flag), '{}: {} carries {}, which can change results'.format(
+                config, key, flag))
+            require(not BUILTIN_FLAG.match(flag), '{}: {} carries {}; builtin opt-outs go in NO_BUILTIN'.format(
+                config, key, flag))
+            require(not PROFILE_FLAG.match(flag), '{}: {} carries the profile flag {}; profile feedback is the PGO '
+                    'option only'.format(config, key, flag))
+    # -mphinix redirects scalar exp to __knc_vmath_exp_1 (not glibc's exp): a PHINIX=1 build must opt exp out.
+    require(options['PHINIX'] != '1' or 'exp' in options['NO_BUILTIN'].split(),
+            '{}: PHINIX=1 without NO_BUILTIN=exp (-fno-builtin-exp): -mphinix rebinds scalar exp to '
+            '__knc_vmath_exp_1'.format(config))
+    print('PASS options: {} ({})'.format(config, options_line(values)[len('options='):]))
+    return values
+
+
+def split_record(text):
+    """compiler.txt as (identity lines, {build flag key: value}); the identity part is compiler_record's text."""
+    identity_lines, flags = [], {}
+    for line in text.splitlines():
+        key = line.split('=', 1)[0]
+        if key in FLAG_KEYS:
+            require(key not in flags, 'compiler.txt repeats ' + key)
+            flags[key] = line.split('=', 1)[1]
+        else:
+            require(not flags, 'compiler.txt has identity line "{}" after its build flags'.format(line))
+            identity_lines.append(line)
+    return '\n'.join(identity_lines) + '\n', flags
+
+
+def check_flags(flags, values, config):
+    """compiler.txt's options must be the config's, and the recorded compile/link flags must carry them."""
+    want = options_line(values)[len('options='):]
+    require(flags.get('options') == want, 'compiler.txt options "{}" are not {}\'s "{}"'.format(
+        flags.get('options'), config, want))
+    options = dict((key, values.get('option:' + key, default)) for key, default in OPTIONS)
+    for key in ('cflags', 'cxxflags', 'ldflags'):
+        require(key in flags, 'compiler.txt has no {} line (rebuild the package)'.format(key))
+    compile_sets = [flags['cflags'].split(), flags['cxxflags'].split()]
+    link = flags['ldflags'].split()
+    for tokens, name in zip(compile_sets + [link], ('cflags', 'cxxflags', 'ldflags')):
+        bad = [t for t in tokens if RELAXING_FLAGS.match(t) or INSTRUMENTING_FLAGS.match(t)]
+        require(not bad, 'compiler.txt {} carries {} (relaxed math or instrumentation)'.format(name, ' '.join(bad)))
+    for tokens, name in zip(compile_sets, ('cflags', 'cxxflags')):
+        missing = [f for f in CORRECTNESS_FLAGS + options['OPTFLAGS'].split() if f not in tokens]
+        require(not missing, 'compiler.txt {} lacks {}'.format(name, ' '.join(missing)))
+        implied = {'-mphinix': options['PHINIX'] == '1',
+                   '-fno-tree-parallelize-loops': options['PHINIX'] == '1' and options['PHINIX_AUTOPAR'] == '0',
+                   '-flto': options['LTO'] == '1', '-ffat-lto-objects': options['LTO'] == '1',
+                   '-Werror=coverage-mismatch': options['PGO'] == 'use'}
+        for flag, wanted in implied.items():
+            require((flag in tokens) == wanted, 'compiler.txt {} {} {} but {} says {}'.format(
+                name, 'lacks' if wanted else 'carries', flag, config, want))
+    # The builtin opt-outs: exactly the config's NO_BUILTIN on every compile line and the link line (nothing an
+    # exported NO_BUILTIN or extra flag added), and -fno-builtin-exp whenever -mphinix is on.
+    want_builtin = sorted(set('-fno-builtin-' + fn for fn in options['NO_BUILTIN'].split()))
+    for tokens, name in zip(compile_sets + [link], ('cflags', 'cxxflags', 'ldflags')):
+        got = sorted(set(t for t in tokens if BUILTIN_FLAG.match(t)))
+        require(got == want_builtin, 'compiler.txt {} builtin flags {} are not {}\'s NO_BUILTIN {}'.format(
+            name, ' '.join(got) or '(none)', config, ' '.join(want_builtin) or '(none)'))
+        require('-mphinix' not in tokens or '-fno-builtin-exp' in tokens, 'compiler.txt {} carries -mphinix without '
+                '-fno-builtin-exp (scalar exp rebinds to __knc_vmath_exp_1)'.format(name))
+    lto_link = [t for t in link if t.startswith('-flto=')]
+    require(bool(lto_link) == (options['LTO'] == '1'), 'compiler.txt ldflags LTO {} does not match LTO={}'.format(
+        lto_link, options['LTO']))
+    if options['LTO'] == '1':
+        missing = [f for f in CORRECTNESS_FLAGS + options['OPTFLAGS'].split() if f not in link]
+        require(not missing, 'compiler.txt ldflags (LTO link) lacks {}'.format(' '.join(missing)))
+    require(('-mphinix' in link) == (options['PHINIX'] == '1'), 'compiler.txt ldflags -mphinix does not match PHINIX')
+    # Profile flags in any spelling (-fprofile-use=DIR, -fprofile-generate, -fauto-profile, ...): exactly the bare
+    # -fprofile-use of PGO=use on every line, nothing otherwise.
+    want_profile = ['-fprofile-use'] if options['PGO'] == 'use' else []
+    for tokens, name in zip(compile_sets + [link], ('cflags', 'cxxflags', 'ldflags')):
+        got = [t for t in tokens if PROFILE_FLAG.match(t)]
+        require(got == want_profile, 'compiler.txt {} profile flags {} are not PGO={}\'s {}'.format(
+            name, ' '.join(got) or '(none)', options['PGO'], ' '.join(want_profile) or '(none)'))
+    require(('pgo_profile' in flags) == (options['PGO'] == 'use'), 'compiler.txt pgo_profile line does not match PGO')
+    print('PASS build flags: {} (compile and link flags carry them)'.format(want))
+
+
+def check_reference(reference, config, package):
+    """The binding gate's reference: a release build (compiler.txt records the profile's release options) from the
+    same KNC_ROOT as CONFIG, and not the package being built or its program."""
+    reference, package = pathlib.Path(reference).resolve(), pathlib.Path(package).resolve()
+    require(reference.is_dir() and (reference / 'milkyway_nbody.mic').is_file() and (reference / 'compiler.txt').is_file(),
+            'binding reference {} is not a package or staged directory with milkyway_nbody.mic and compiler.txt'.format(
+                reference))
+    require(reference != package and package not in reference.parents and reference not in package.parents,
+            'binding reference {} is the package\'s own output {}'.format(reference, package))
+    values = load_config(pathlib.Path(config).as_posix())
+    profile = ROOT / 'config' / 'release.env'
+    release = options_line(load_config(profile.as_posix()))
+    identity_text, flags = split_record((reference / 'compiler.txt').read_text(encoding='utf-8'))
+    require('options=' + flags.get('options', '') == release, 'binding reference {} was not built with the release '
+            'options ({} records "{}", {} has "{}")'.format(reference, 'compiler.txt', flags.get('options'),
+                                                            profile.name, release[len('options='):]))
+    root = [l[len('KNC_ROOT='):] for l in identity_text.splitlines() if l.startswith('KNC_ROOT=')]
+    require(root == [values['KNC_ROOT'].rstrip('/')], 'binding reference {} was built with KNC_ROOT {}, {} uses {}'.format(
+        reference, root, config, values['KNC_ROOT']))
+    print('PASS binding reference: {} (release options, KNC_ROOT {})'.format(reference, root[0]))
+
+
+def readelf(*args):
+    """Cross readelf output (a Cygwin program: it follows the sysroot's Cygwin symlinks)."""
+    env = dict(os.environ, PATH=CYGWIN_BIN + os.pathsep + os.environ.get('PATH', ''))
+    result = subprocess.run([READELF, '-W'] + list(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            universal_newlines=True, errors='replace', env=env)
+    require(result.returncode == 0, 'readelf {} failed: {}'.format(' '.join(args), result.stderr.strip()))
+    return result.stdout
+
+
+def elf_links(path):
+    """(DT_NEEDED, {version index: (file, version)}, [(symbol, version index)] undefined versioned,
+    {defined version names}, {defined symbol@version})."""
+    needed = re.findall(r'\(NEEDED\)\s+Shared library: \[([^\]]+)\]', readelf('-d', path))
+    versions = readelf('-V', path)
+    wants, defined, current = {}, set(), None
+    section = None
+    for line in versions.splitlines():
+        if line.startswith('Version definition section'):
+            section = 'def'
+        elif line.startswith('Version needs section'):
+            section = 'need'
+        elif line.startswith('Version symbols section'):
+            section = None
+        elif section == 'need':
+            match = re.search(r'File: (\S+)', line)
+            if match:
+                current = match.group(1)
+            match = re.search(r'Name: (\S+)\s+Flags: \S+\s+Version: (\d+)', line)
+            if match:
+                wants[int(match.group(2))] = (current, match.group(1))
+        elif section == 'def':
+            match = re.search(r'Name: (\S+)', line)
+            if match:
+                defined.add(match.group(1))
+    undefined, exports = [], set()
+    for line in readelf('--dyn-syms', path).splitlines():
+        fields = line.split()
+        if len(fields) < 8 or not fields[0].rstrip(':').isdigit():
+            continue
+        if fields[6] == 'UND':
+            match = re.fullmatch(r'([^@]+)@([^@]+)', fields[7])
+            index = re.fullmatch(r'\((\d+)\)', fields[8]) if len(fields) > 8 else None
+            if match and index:
+                undefined.append((match.group(1), int(index.group(1))))
+        elif '@' in fields[7]:
+            name, version = re.split(r'@@?', fields[7], 1)
+            exports.add(name + '@' + version)
+    return needed, wants, undefined, defined, exports
+
+
+def check_imports(package):
+    """Every library the card program and its shipped runtimes need is shipped or a card system library, and every
+    versioned symbol they import is defined, with that version, by the library the version is bound to."""
+    package = pathlib.Path(package)
+    shipped = sorted(p.name for p in package.iterdir() if '.so' in p.name)
+    system = pathlib.Path(host_path(CARD_SYSROOT)) / 'lib64'
+    locate = dict((name, package / name) for name in shipped)
+    for name in CARD_SYSTEM_LIBS:
+        locate.setdefault(name, system / name)
+    cache, problems, checked = {}, [], 0
+
+    def links(path):
+        if path not in cache:
+            cache[path] = elf_links(str(path).replace('\\', '/'))
+        return cache[path]
+    for binary in ['milkyway_nbody.mic'] + shipped:
+        needed, wants, undefined, _, _ = links(package / binary)
+        for name in needed:
+            if name not in locate:
+                problems.append('{} needs {}, neither shipped nor a card system library'.format(binary, name))
+        for index, (file, version) in sorted(wants.items()):
+            if file not in locate:
+                problems.append('{} needs version {} of {}, neither shipped nor a card system library'.format(
+                    binary, version, file))
+            elif version not in links(locate[file])[3]:
+                problems.append('{} needs version {} of {}, which {} does not define'.format(
+                    binary, version, file, 'the shipped' if file in shipped else 'the card\'s'))
+        for symbol, index in undefined:
+            if index not in wants:
+                continue  # a base-version (unversioned) reference
+            file, version = wants[index]
+            checked += 1
+            if file in locate and symbol + '@' + version not in links(locate[file])[4]:
+                problems.append('{} imports {}@{}, not exported by the {} {}'.format(
+                    binary, symbol, version, 'shipped' if file in shipped else 'card system library', file))
+    require(not problems, 'card imports do not resolve in {}:\n  '.format(package) + '\n  '.join(problems))
+    print('PASS imports: {} versioned symbols of milkyway_nbody.mic and {} resolve in the shipped runtimes or the '
+          'card\'s glibc and loader ({})'.format(checked, ' '.join(shipped), system.as_posix()))
+
+
+def instrumented(data):
+    """Profile-generating code: libgcov entry points or .gcda file names in the program."""
+    return b'__gcov_' in data or b'.gcda\0' in data
 
 
 def compiler_record(knc_root, runtime_root, values, runtimes):
@@ -175,11 +426,12 @@ def check_compiler(package, runtimes, config):
         got = sha256((package / name).read_bytes())
         require(got == values[names[name]], 'card runtime {} sha256 {} is not the pinned {} {} ({})'.format(
             name, got, names[name], values[names[name]], config))
-    actual = (package / 'compiler.txt').read_text(encoding='utf-8')
+    actual, flags = split_record((package / 'compiler.txt').read_text(encoding='utf-8'))
     expected = compiler_record(values['KNC_ROOT'], values['KNC_RUNTIME_ROOT'], values, runtimes)
     for got, want in zip(actual.splitlines() + [''] * 99, expected.splitlines()):
         require(got == want, 'compiler.txt does not match {}: expected "{}", got "{}"'.format(config, want, got))
     require(actual == expected, 'compiler.txt does not match {}: extra lines'.format(config))
+    check_flags(flags, values, config)
     print('PASS compiler.txt: {} ({}), runtimes from {}'.format(
         values['KNC_ROOT'], values['KNC_VERSION'].split('\n')[0], values['KNC_RUNTIME_ROOT']))
 
@@ -241,6 +493,8 @@ def check(package, config=None):
     require(required <= set(declarations), 'required host/card/config files missing')
     profile = (package / 'release-profile.txt').read_text().strip()
     require(profile in ('release', 'release-exact'), 'unknown release profile: ' + profile)
+    require(not instrumented((package / 'milkyway_nbody.mic').read_bytes()),
+            'milkyway_nbody.mic is an instrumented (profile-generating) build; it is never packaged')
     runtimes = [n for n in declarations if '.so' in n]
     require(runtimes, 'card runtimes missing')
     check_compiler(package, runtimes, config or ROOT / 'config' / (profile + '.env'))
@@ -256,6 +510,17 @@ if __name__ == '__main__':
                         help='print compiler.txt for the installed prefixes and shipped runtime names, then exit')
     parser.add_argument('--check-pins', type=pathlib.Path, metavar='CONFIG',
                         help='refuse installed prefixes that differ from CONFIG\'s pins, then exit')
+    parser.add_argument('--check-options', type=pathlib.Path, metavar='CONFIG',
+                        help='refuse an instrumented (PGO=generate) or relaxed-math CONFIG, then exit')
+    parser.add_argument('--check-imports', type=pathlib.Path, metavar='PACKAGE',
+                        help='refuse a package whose card imports do not resolve in its runtimes or the card glibc')
+    parser.add_argument('--check-reference', type=pathlib.Path, metavar='REFERENCE',
+                        help='refuse a binding reference that is not a release build from --config\'s KNC_ROOT, or is '
+                             '--package itself')
+    parser.add_argument('--package', dest='output', type=pathlib.Path,
+                        help='the package being built (with --check-reference)')
+    parser.add_argument('--options', type=pathlib.Path, metavar='CONFIG',
+                        help='print compiler.txt\'s options= line for CONFIG, then exit')
     parser.add_argument('--pins', nargs='+', metavar=('PREFIX', 'RUNTIME_PREFIX'),
                         help='print the pin block for an installed prefix (runtimes from RUNTIME_PREFIX, default '
                              'PREFIX), then exit')
@@ -269,6 +534,19 @@ if __name__ == '__main__':
         if args.pins:
             require(len(args.pins) <= 2 and args.package is None, 'usage: --pins PREFIX [RUNTIME_PREFIX]')
             sys.stdout.buffer.write(pin_block(identity(args.pins[0], args.pins[-1])).encode())
+            sys.exit(0)
+        if args.check_options:
+            check_options(args.check_options)
+            sys.exit(0)
+        if args.check_reference:
+            require(args.config and args.output, 'usage: --check-reference REF --config CONFIG --package PACKAGE')
+            check_reference(args.check_reference, args.config, args.output)
+            sys.exit(0)
+        if args.check_imports:
+            check_imports(args.check_imports)
+            sys.exit(0)
+        if args.options:
+            sys.stdout.buffer.write((options_line(load_config(args.options.as_posix())) + '\n').encode())
             sys.exit(0)
         if args.check_pins:
             check_pins(args.check_pins)
