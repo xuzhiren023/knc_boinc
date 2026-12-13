@@ -2,23 +2,63 @@
 # Build only; never install into a live BOINC directory or contact the card.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export PATH="/c/Users/xuzhi/Documents/gcc_knc/.work/_shared/toolchain/cygwin/bin:$PATH"
+# Git Bash spells the toolchain /c/..., Cygwin bash /cygdrive/c/... (S13-18: both shells are supported).
+drive=/c
+[[ ! -d /cygdrive/c ]] || drive=/cygdrive/c
+export PATH="$drive/Users/xuzhi/Documents/gcc_knc/.work/_shared/toolchain/cygwin/bin:$PATH"
 mkdir -p build/tmp
 export TMPDIR="$PWD/build/tmp" TMP="$PWD/build/tmp" TEMP="$PWD/build/tmp"
 # Sources must already have been fetched/patched with scripts/fetch.sh.
 profile=release
 suffix=
-if [[ $# == 1 && $1 == --exact ]]; then
-    profile=release-exact
-    suffix=-exact
-elif [[ $# != 0 ]]; then
-    echo 'usage: make_package.sh [--exact]' >&2
+config=
+while (($#)); do
+    case $1 in
+        --exact) profile=release-exact; suffix=-exact; shift ;;
+        # S13-18: a compiler config other than config/<profile>.env (repository-relative), for candidate builds.
+        # Its name tags the build, stage and package directories: --config build/s13-18/candidate.env builds
+        # dist/milkyway_package-candidate.
+        --config) [[ $# -ge 2 && -f $2 ]] || { echo "no config file: ${2:-}" >&2; exit 2; }; config=$2; shift 2 ;;
+        *) echo 'usage: make_package.sh [--exact] [--config ENV]' >&2; exit 2 ;;
+    esac
+done
+# S13-18: the exact profile's options come from config/release-exact.env; another config would build its options
+# under the release-exact label, so the combination is refused.
+if [[ $profile == release-exact && -n $config ]]; then
+    echo '--exact cannot be combined with --config (the exact options live in config/release-exact.env)' >&2
     exit 2
 fi
-bash scripts/build-release.sh "$profile"
+tag=
+if [[ -n $config ]]; then
+    tag=-$(basename "$config" .env)
+else
+    config=config/$profile.env
+fi
+suffix+=$tag
+# S13-18: the config names the compiler (KNC_ROOT) and the shipped card runtimes (KNC_RUNTIME_ROOT). Read them in
+# subshells so the host-side wrapper and graphics builds below see no release variables.
+knc_root=$(source "$config" && printf %s "$KNC_ROOT")
+runtime_root=$(source "$config" && printf %s "$KNC_RUNTIME_ROOT")
+[[ -n $knc_root && -n $runtime_root ]] || { echo "$config must set KNC_ROOT and KNC_RUNTIME_ROOT" >&2; exit 1; }
+# Mixed C:/ spelling for everything passed on: Git Bash rewrites /cygdrive values in the environment of Cygwin
+# programs (C:/Program Files/Git/cygdrive/...), and both Cygwin and Windows Python accept C:/ paths.
+to_mixed() {
+    if [[ $1 =~ ^/(cygdrive/)?([A-Za-z])(/.*)?$ ]]; then
+        printf '%s:%s' "$(printf %s "${BASH_REMATCH[2]}" | tr a-z A-Z)" "${BASH_REMATCH[3]:-/}"
+    else
+        printf %s "$1"
+    fi
+}
+runtime_mixed=$(to_mixed "$runtime_root")
+# S13-18 pins: refuse a prefix that drifted from the config's qualified identity before anything is built.
+MSYS2_ARG_CONV_EXCL='*' "${PYTHON:-python}" packaging/check_package.py --check-pins "$config" || {
+    echo "Refusing to build: the installed compiler or runtimes differ from the pins in $config (above)." >&2
+    exit 1
+}
+bash scripts/build-release.sh "$profile" ${tag:+"$config"}
 make -C mk -j8 knc-wrapper graphics
 stage="dist/card$suffix"
-bash scripts/package_card.sh "build/s10/card-$profile/milkyway_nbody.mic" "$stage"
+KNC_RUNTIME_ROOT=$runtime_mixed bash scripts/package_card.sh "build/s10/card-$profile$tag/milkyway_nbody.mic" "$stage"
 package="dist/milkyway_package$suffix"
 # A fresh inventory prevents stale app versions or DLLs surviving a rebuild.
 # Fixed, repository-relative generated directory only.
@@ -33,6 +73,13 @@ cp build/graphics/knc_nbody_graphics.exe "$package/"
 cp build/wrapper/knc_wrapper.exe "$package/"
 cp "$stage/milkyway_nbody.mic" "$stage"/*.so* "$package/"
 echo "$profile" > "$package/release-profile.txt"
+# S13-18 provenance: compiler prefix, its VERSION text, driver and cc1 hashes, runtime prefix and the shipped runtimes'
+# hashes. An ordinary package file (declared in app_info.xml like release-profile.txt), so it travels with the
+# installed app version and the installer's inventory check covers it. check_package.py recomputes it from $config.
+runtimes=()
+for lib in "$package"/*.so*; do runtimes+=("$(basename "$lib")"); done
+MSYS2_ARG_CONV_EXCL='*' "${PYTHON:-python}" packaging/check_package.py --record "$knc_root" "$runtime_root" \
+    "${runtimes[@]}" > "$package/compiler.txt"
 # Flat project-directory files: BOINC file_info names are basenames.
 sed 's/^package_dir=card$/package_dir=./' config/knc_wrapper.cfg.example > "$package/knc_wrapper.cfg.example"
 # Resolve Cygwin runtime imports transitively from the supplied host toolchain.
@@ -89,7 +136,7 @@ from xml.dom import minidom
 (package / 'app_info.xml').write_text(
     minidom.parseString(ET.tostring(root)).toprettyxml(indent='  '), encoding='utf-8')
 PY
-"${PYTHON:-python}" packaging/check_package.py "$package"
+MSYS2_ARG_CONV_EXCL='*' "${PYTHON:-python}" packaging/check_package.py "$package" --config "$config"
 # GCC-KNC S16-78 (2026-11-28): the k1om assembler can encode a short jknzd/jkzd mask branch with displacement 0,
 # silently dropping scatter/gather retry lanes (wrong results). Refuse any card file with a flagged site until the
 # fixed toolchain is installed and qualified for our release. The checker is GCC-KNC's maintained tool (gcc_knc main,
