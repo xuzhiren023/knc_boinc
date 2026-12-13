@@ -66,6 +66,37 @@ Each package includes `release-profile.txt`. The wrapper reads the marker beside
 the card application and records `release_profile=release` or
 `release_profile=release-exact` in the slot's `knc_wrapper.log`.
 
+Each package also includes `compiler.txt` (S13-18). It records:
+- the compiler prefix `KNC_ROOT` and its `VERSION` text
+- SHA-256 of the gcc driver, cc1, cc1plus and `libknc_vmath.a`
+- SHA-256 of the assembler and linker the driver runs (`-print-prog-name`)
+- the runtime prefix `KNC_RUNTIME_ROOT` and SHA-256 of every shipped card runtime
+
+It is an ordinary declared package file, like `release-profile.txt`.
+
+**Pins.** `config/release.env` names both prefixes and pins their qualified identity: `KNC_VERSION` (VERSION text,
+literal `\n` between lines) and the `KNC_SHA256_*` values. `release-exact.env` inherits them.
+- `make_package.sh` runs `check_package.py --check-pins` before building. A prefix that drifted from the pins stops
+  the build with the config file, each differing key and both values.
+- `check_package.py` refuses a package whose `compiler.txt` or card runtimes differ from the pins of
+  `config/<release-profile>.env` (or `--config FILE`).
+- After card qualification, `python packaging/check_package.py --pins PREFIX [RUNTIME_PREFIX]` prints the pin block
+  to paste into `release.env`. Cross-check it against GCC-KNC's SHA-256 list.
+
+Today's pins are the shipped 2026-11-19 build's:
+- runtimes hashed from the shipped package
+- cc1 `e3b185b2…` (S13-14, knc 04233740366)
+- as/ld, unchanged since 2026-10-18
+
+That build's gcc driver, cc1plus and `libknc_vmath.a` hashes and its VERSION text were never recorded. They are
+pinned as `unrecorded…`, which cannot match. Both prefixes were reinstalled in place on 2026-11-23, so release
+builds are refused until the qualified head prefix is pinned.
+
+A candidate compiler builds with `bash packaging/make_package.sh --config build/s13-18/candidate.env` into
+`dist/milkyway_package-candidate` (see `scripts/build-s13-18.sh`, which pins the candidate to PREFIX as installed
+at build time). `--exact` cannot be combined with `--config`. The script runs from Git Bash or the toolchain's
+Cygwin bash.
+
 The builder sets the same scratch variables before compilation and prepends
 the supplied Cygwin bin directory. It performs no fetch itself. `scripts/fetch.sh`
 verifies the pinned revisions and applies the repository patches; it is the

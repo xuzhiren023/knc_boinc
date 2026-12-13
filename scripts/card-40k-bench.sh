@@ -4,9 +4,12 @@
 # 2026-11-18 (task _153768 through the installed package). Caller supplies the owner's wrapper config path.
 # The wrapper books its own ledger turn (card_booking=1); agree the window with GCC-KNC first.
 set -euo pipefail
-[[ $# == 1 ]] || { echo 'usage: card-40k-bench.sh OWNER_CONFIG' >&2; exit 2; }
+# S13-18: PACKAGE= times another package directory (repository-relative), e.g. dist/milkyway_package-candidate.
+[[ $# == 1 ]] || { echo 'usage: [PACKAGE=dist/milkyway_package-candidate] card-40k-bench.sh OWNER_CONFIG' >&2; exit 2; }
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
+package=${PACKAGE:-dist/milkyway_package}
+[[ -f $package/milkyway_nbody.mic ]] || { echo "no package at $package" >&2; exit 2; }
 export PATH="/c/Users/xuzhi/Documents/gcc_knc/.work/_shared/toolchain/cygwin/bin:$PATH"
 mkdir -p build/tmp
 export TMPDIR="$PWD/build/tmp" TMP="$PWD/build/tmp" TEMP="$PWD/build/tmp"
@@ -19,12 +22,13 @@ cp "$config" "$slot/knc_wrapper.cfg"
 cp workunits/40k/params.lua "$slot/params.lua"
 cp workunits/40k/OCS_data_2025_north_194.hist "$slot/input.hist"
 cat >> "$slot/knc_wrapper.cfg" <<CFG
-package_dir=$(cygpath -am "$root/dist/milkyway_package")
+package_dir=$(cygpath -am "$root/$package")
 app=milkyway_nbody.mic
 card_booking=1
 checkpoint_interval=600
 CFG
-sha256sum dist/milkyway_package/milkyway_nbody.mic dist/milkyway_package/knc_wrapper.exe > "$slot/package.sha256"
+sha256sum "$package/milkyway_nbody.mic" "$package/knc_wrapper.exe" > "$slot/package.sha256"
+[[ ! -f $package/compiler.txt ]] || cp "$package/compiler.txt" "$slot/compiler.txt"
 echo "slot $slot"
 start=$(date +%s)
 echo "start $(date -u +%FT%TZ)" > "$slot/bench.txt"

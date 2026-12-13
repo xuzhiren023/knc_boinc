@@ -164,13 +164,22 @@ endif
 endif
 COMMON_LDFLAGS += $(PGOFLAGS)
 .PHONY: x86 card program
-# Track the complete compile/link configuration, including command-line flags.
-# Integration experiments must not silently reuse objects from another variant.
+# S13-18: the card compiler's identity (driver, cc1 and cc1plus hashes, VERSION text), so a prefix reinstalled in
+# place at the same KNC_ROOT path also rebuilds every object. Hashed once per make invocation.
+ifeq ($(TARGET),card)
+KNC_LIBEXEC := $(KNC_ROOT)/libexec/gcc/k1om-mpss-linux/16.2.0
+KNC_IDENTITY := $(subst ',,$(shell cd $(KNC_ROOT) && $(TOOLCHAIN)/sha256sum bin/k1om-mpss-linux-gcc.exe \
+    bin/k1om-mpss-linux-g++.exe $(KNC_LIBEXEC)/cc1.exe $(KNC_LIBEXEC)/cc1plus.exe 2>&1; \
+    $(TOOLCHAIN)/cat VERSION 2>/dev/null || echo '(no VERSION file)'))
+endif
+# Track the complete compile/link configuration, including command-line flags, the compiler drivers and (card)
+# their identity (S13-18: a KNC_ROOT change or an in-place reinstall rebuilds every object). Integration
+# experiments must not silently reuse objects from another variant.
 .PHONY: build-config-check
 build-config-check:
 $(OUT)/.build-options: build-config-check
 	@$(TOOLCHAIN)/mkdir -p $(OUT)
-	@printf '%s\n' '$(CPPFLAGS)' '$(CFLAGS)' '$(CXXFLAGS)' '$(COMMON_LDFLAGS)' '$(COMMON_LDLIBS)' > $@.tmp
+	@printf '%s\n' '$(CC)' '$(CXX)' '$(KNC_IDENTITY)' '$(CPPFLAGS)' '$(CFLAGS)' '$(CXXFLAGS)' '$(COMMON_LDFLAGS)' '$(COMMON_LDLIBS)' > $@.tmp
 	@$(TOOLCHAIN)/cmp -s $@.tmp $@ || $(TOOLCHAIN)/cp $@.tmp $@
 	@$(TOOLCHAIN)/rm -f $@.tmp
 $(OBJECTS): $(OUT)/.build-options
